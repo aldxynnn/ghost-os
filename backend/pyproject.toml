@@ -1,13 +1,13 @@
 [build-system]
-requires = ["setuptools>=69.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "ghost-os"
 version = "1.0.0"
 description = "Autonomous Windows OS Operator & Visual Co-Pilot — Local-only FastAPI + UIA + Zero-Token Recovery Engine"
-readme = "../README.md"
-license = { text = "MIT" }
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.11"
 authors = [
   { name = "Aldi", email = "aldiyantooo94@gmail.com" }
