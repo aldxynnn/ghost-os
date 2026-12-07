@@ -56,8 +56,8 @@ def _sample_tags_payload() -> dict[str, object]:
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        (None, "http://localhost:11434"),
-        ("", "http://localhost:11434"),
+        (None, "http://127.0.0.1:11434"),
+        ("", "http://127.0.0.1:11434"),
         ("http://localhost:11434/v1", "http://localhost:11434"),
         ("http://127.0.0.1:11434/v1/", "http://127.0.0.1:11434"),
         ("http://localhost:11434/v1/chat/completions", "http://localhost:11434"),

@@ -12,7 +12,7 @@ ProviderName = Literal["mock", "ollama", "gemini", "openai"]
 
 DEFAULT_PROVIDER_BASE_URLS: dict[ProviderName, str] = {
     "mock": "local://mock",
-    "ollama": "http://localhost:11434/v1",
+    "ollama": "http://127.0.0.1:11434/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
     "openai": "https://api.openai.com/v1",
 }
@@ -80,6 +80,11 @@ class GhostSettings(BaseSettings):
     vision_quality: int = Field(default=68, ge=20, le=95)
 
     bridge_shared_token: SecretStr | None = None
+
+    # Optional local storage overrides (defaults to %APPDATA%/GhostOS/{skills,history})
+    skills_dir: str | None = None
+    history_dir: str | None = None
+    capture_history_thumbnails: bool = False
 
     # Packaged desktop sidecar integration (set by the Electron main process)
     sidecar_token: SecretStr | None = None

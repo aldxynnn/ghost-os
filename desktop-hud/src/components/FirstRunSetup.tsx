@@ -115,9 +115,10 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({
         onSubmit={handleStart}
         className="obsidian-shell rounded-[12px] overflow-hidden flex flex-col max-h-[calc(100vh-20px)]"
       >
-        {/* Top Ice-Cyan hairline accent */}
-        <div className="h-[1.5px] w-full bg-obsidian-800">
-          <div className="h-full w-40 bg-cyanice" />
+        {/* Top precision registration hairline (dual-segment on Carbon Motorsport) */}
+        <div className="h-[2px] w-full bg-obsidian-800 flex shrink-0">
+          <div className="h-full w-36 bg-cyanice" />
+          <div className="h-full w-10 bg-secondaryaccent" />
         </div>
 
         {/* Draggable header */}
@@ -129,8 +130,8 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({
                 <span className="text-[12px] font-semibold tracking-[0.16em] text-ink-primary uppercase">
                   GhostOS
                 </span>
-                <span className="rounded px-1.5 py-[1px] text-[9.5px] font-mono text-cyanice bg-cyanice-soft border border-cyanice/35">
-                  v1.0.0
+                <span className="rounded px-1.5 py-[1px] text-[9.5px] font-mono text-cyanice-text bg-cyanice-soft border border-cyanice/35">
+                  v2.0.0
                 </span>
               </div>
               <p className="text-[10.5px] text-ink-muted truncate">
@@ -237,7 +238,7 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({
                   ? 'Mendeteksi model…'
                   : ollamaInfo?.recommended
                     ? `Rekomendasi: ${ollamaInfo.recommended}`
-                    : 'localhost:11434/v1'}
+                    : '127.0.0.1:11434/v1'}
               </div>
             </button>
 
@@ -296,10 +297,10 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({
                   />
                   <span className="text-[11px] font-medium text-ink-primary truncate">
                     {ollamaLoading
-                      ? 'Memindai http://localhost:11434/api/tags…'
+                      ? 'Memindai http://127.0.0.1:11434/api/tags…'
                       : ollamaInfo?.available && chatModels.length > 0
                         ? `${chatModels.length} model chat Ollama terdeteksi`
-                        : ollamaInfo?.error || 'Ollama belum terdeteksi di localhost:11434'}
+                        : ollamaInfo?.error || 'Ollama belum terdeteksi di 127.0.0.1:11434'}
                   </span>
                 </div>
                 <button
@@ -425,7 +426,7 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({
             <button
               type="submit"
               disabled={choice === 'byok' && !byokKey.trim()}
-              className="inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[11.5px] font-semibold bg-cyanice text-obsidian-950 hover:bg-cyanice-bright transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[11.5px] font-semibold bg-cyanice text-ink-onaccent hover:bg-cyanice-bright transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <span>Mulai GhostOS</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.4} />

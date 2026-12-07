@@ -12,6 +12,7 @@ from typing import Literal
 
 from ghost_os.config import GhostSettings
 from ghost_os.executor.action_executor import ActionExecutor
+from ghost_os.history import SessionRecord, SessionStepSnapshot
 from ghost_os.observer.compact_serializer import CompactSerializer
 from ghost_os.observer.uia_observer import (
     MockObserver,
@@ -32,18 +33,44 @@ from ghost_os.schemas import (
     CompactScreenState,
     HighlightPayload,
     PlannedAction,
+    Rect,
     RuntimeMetrics,
     SafetyPromptPayload,
     StateEventMessage,
     StepTraceEntry,
     TraceEventMessage,
     new_id,
+    utc_now_iso,
 )
+from ghost_os.skills.models import SkillDefinition, SkillStep, build_skill_step_from_action
+from ghost_os.skills.recorder import SkillRecorder
+from ghost_os.skills.replay import SKILL_STEP_TOKENS_SAVED, SkillReplayer
 
 logger = logging.getLogger(__name__)
 
 StateCallback = Callable[[StateEventMessage], Awaitable[None]]
 TraceCallback = Callable[[TraceEventMessage], Awaitable[None]]
+SessionCallback = Callable[[SessionRecord], Awaitable[None]]
+
+_ACTION_BADGES: dict[ActionType, str] = {
+    ActionType.CLICK: "CLICK",
+    ActionType.DOUBLE_CLICK: "DBL-CLICK",
+    ActionType.RIGHT_CLICK: "R-CLICK",
+    ActionType.TYPE: "TYPE",
+    ActionType.HOTKEY: "HOTKEY",
+    ActionType.SCROLL: "SCROLL",
+    ActionType.OPEN_APP: "OPEN APP",
+    ActionType.FOCUS_WINDOW: "FOCUS",
+    ActionType.WAIT: "WAIT",
+    ActionType.DONE: "DONE",
+}
+
+
+def action_badge_label(action: ActionType | None) -> str:
+    """Return a concise uppercase Ghost Cursor badge label for an ActionType."""
+    if action is None:
+        return ""
+    return _ACTION_BADGES.get(action, action.value.upper())
 
 
 @dataclass
@@ -58,6 +85,10 @@ class RunSummary:
     metrics: RuntimeMetrics
     trace: list[StepTraceEntry] = field(default_factory=list)
     highlights_emitted: list[HighlightPayload] = field(default_factory=list)
+    replan_prompts: list[str] = field(default_factory=list)
+    skill_slug: str | None = None
+    recorded_skill_steps: list[SkillStep] = field(default_factory=list)
+    session_record: SessionRecord | None = None
 
 
 class AgentOrchestrator:
@@ -78,6 +109,8 @@ class AgentOrchestrator:
         vision_capture: VisionCapture | None = None,
         on_state: StateCallback | None = None,
         on_trace: TraceCallback | None = None,
+        on_session_complete: SessionCallback | None = None,
+        skill_recorder: SkillRecorder | None = None,
         stop_on_safety_reject: bool = True,
         enable_mock_state_sim: bool = True,
     ) -> None:
@@ -96,18 +129,23 @@ class AgentOrchestrator:
         )
         self.on_state = on_state
         self.on_trace = on_trace
+        self.on_session_complete = on_session_complete
+        self.skill_recorder = skill_recorder
         self.stop_on_safety_reject = stop_on_safety_reject
         self.enable_mock_state_sim = enable_mock_state_sim
 
         # Live runtime synchronization primitives
         self._stop_event = asyncio.Event()
+        self._replan_event = asyncio.Event()
+        self._pending_replan: tuple[str, Literal["voice", "text"]] | None = None
+
         self._safety_event = asyncio.Event()
         self._pending_confirmation_id: str | None = None
-        self._safety_decision: Literal["approve", "reject"] | None = None
+        self._safety_decision: Literal["approve", "reject", "replan"] | None = None
 
         self._copilot_event = asyncio.Event()
         self._copilot_waiting = False
-        self._copilot_signal: Literal["next", "skip", "complete"] = "next"
+        self._copilot_signal: Literal["next", "skip", "complete", "replan"] = "next"
 
         self._active = False
         self._current_state = StateEventMessage(config=settings.public_summary())
@@ -124,6 +162,8 @@ class AgentOrchestrator:
         """Immediate kill switch (`Esc`): unblocks all waits and stops execution."""
         was_active = self._active
         self._stop_event.set()
+        self._pending_replan = None
+        self._replan_event.set()
         self._safety_decision = "reject"
         self._safety_event.set()
         self._copilot_signal = "complete"
@@ -132,6 +172,24 @@ class AgentOrchestrator:
         self.safety_guard.approvals.clear()
         logger.warning("Emergency stop triggered (reason=%s, was_active=%s)", reason, was_active)
         return was_active
+
+    def request_replan(
+        self, instruction: str, *, source: Literal["voice", "text"] = "voice"
+    ) -> bool:
+        """Inject a mid-flight user directive (`Alt+V` voice/text) without restarting the run."""
+        cleaned = instruction.strip()
+        if not self._active or not cleaned:
+            return False
+        self._pending_replan = (cleaned, source)
+        self._replan_event.set()
+        if self._pending_confirmation_id is not None:
+            self._safety_decision = "replan"
+            self._safety_event.set()
+        if self._copilot_waiting:
+            self._copilot_signal = "replan"
+            self._copilot_event.set()
+        logger.info("Mid-flight replan queued (source=%s, len=%d)", source, len(cleaned))
+        return True
 
     def submit_safety_decision(
         self, confirmation_id: str, decision: Literal["approve", "reject"]
@@ -157,6 +215,8 @@ class AgentOrchestrator:
         *,
         mode: AgentMode = AgentMode.AUTO_ACT,
         max_steps: int | None = None,
+        skill: SkillDefinition | None = None,
+        skill_args: str = "",
     ) -> RunSummary:
         """Run a full task session until DONE, safety rejection, stop, error, or max_steps."""
         if self._active:
@@ -165,15 +225,30 @@ class AgentOrchestrator:
             )
 
         run_id = new_id("run")
-        limit = max_steps or self.settings.max_steps
+        started_at = utc_now_iso()
+        run_started_perf = time.perf_counter()
+        default_limit = (
+            max(self.settings.max_steps, len(skill.steps) + 2)
+            if skill is not None
+            else self.settings.max_steps
+        )
+        limit = max_steps or default_limit
         metrics = RuntimeMetrics()
         trace: list[StepTraceEntry] = []
         highlights: list[HighlightPayload] = []
+        timeline: list[SessionStepSnapshot] = []
+        recorded_skill_steps: list[SkillStep] = []
+        replan_prompts: list[str] = []
         history: list[str] = []
         recent_hashes: list[str] = []
+        active_prompt = prompt
+        active_skill_slug = skill.slug if skill is not None else None
+        replayer = SkillReplayer(skill, args_text=skill_args) if skill is not None else None
 
         self._active = True
         self._stop_event.clear()
+        self._replan_event.clear()
+        self._pending_replan = None
         self._safety_event.clear()
         self._copilot_event.clear()
         self._pending_confirmation_id = None
@@ -185,11 +260,45 @@ class AgentOrchestrator:
         last_feedback = ""
         expected_window_hint: str | None = None
         pending_recovery_action: PlannedAction | None = None
+        prev_action_rect: Rect | None = None
+        action_seq = 0
         final_phase = AgentPhase.COMPLETED
         final_status = "Task complete."
 
         # If running offline demo with MockObserver, keep live simulated Notepad progression ready
         mock_sim_state = self._init_mock_simulation(prompt)
+
+        def record_snapshot(
+            entry: StepTraceEntry,
+            *,
+            action: ActionType | None = None,
+            target_label: str = "",
+            target_rect: Rect | None = None,
+            prev_rect: Rect | None = None,
+            window_title: str = "",
+            thumbnail_data_url: str | None = None,
+        ) -> None:
+            timeline.append(
+                SessionStepSnapshot(
+                    index=len(timeline),
+                    step=entry.step,
+                    phase=entry.phase,
+                    title=entry.title,
+                    detail=entry.detail,
+                    source=entry.source,
+                    action=action,
+                    target_label=target_label,
+                    target_rect=target_rect,
+                    prev_rect=prev_rect,
+                    window_title=window_title,
+                    tokens_used=entry.tokens_used,
+                    tokens_saved_estimate=entry.tokens_saved_estimate,
+                    verified=entry.verified,
+                    duration_ms=entry.duration_ms,
+                    timestamp=entry.timestamp,
+                    thumbnail_data_url=thumbnail_data_url,
+                )
+            )
 
         async def emit_state(
             phase: AgentPhase,
@@ -208,10 +317,12 @@ class AgentOrchestrator:
                 active=active,
                 mode=mode,
                 phase=phase,
-                prompt=prompt,
+                prompt=active_prompt,
                 step=step,
                 max_steps=limit,
                 status_text=status_text,
+                skill_slug=active_skill_slug,
+                replan_count=len(replan_prompts),
                 highlight=hl,
                 safety_prompt=safety_prompt,
                 metrics=metrics.model_copy(),
@@ -221,11 +332,70 @@ class AgentOrchestrator:
             if self.on_state is not None:
                 await self.on_state(event)
 
-        async def emit_trace(entry: StepTraceEntry) -> None:
+        async def emit_trace(
+            entry: StepTraceEntry,
+            *,
+            action: ActionType | None = None,
+            target_label: str = "",
+            target_rect: Rect | None = None,
+            prev_rect: Rect | None = None,
+            window_title: str = "",
+            thumbnail_data_url: str | None = None,
+        ) -> None:
             trace.append(entry)
+            record_snapshot(
+                entry,
+                action=action,
+                target_label=target_label,
+                target_rect=target_rect,
+                prev_rect=prev_rect,
+                window_title=window_title,
+                thumbnail_data_url=thumbnail_data_url,
+            )
             if self.on_trace is not None:
                 await self.on_trace(TraceEventMessage(run_id=run_id, entry=entry))
 
+        async def consume_pending_replan(current_step: int) -> bool:
+            nonlocal active_prompt, last_feedback, pending_recovery_action
+            nonlocal consecutive_failures, replayer, active_skill_slug
+            pending = self._pending_replan
+            if pending is None:
+                return False
+            self._pending_replan = None
+            self._replan_event.clear()
+            new_instruction, src = pending
+            previous_goal = active_prompt
+            active_prompt = new_instruction
+            replan_prompts.append(new_instruction)
+            # Mid-flight interrupt exits static skill playback so the planner adapts dynamically
+            if replayer is not None:
+                replayer = None
+                active_skill_slug = None
+            pending_recovery_action = None
+            consecutive_failures = 0
+            history.append(f"Replan({src}): {new_instruction}")
+            last_feedback = (
+                f"Mid-flight user directive ({src}): {new_instruction}. "
+                f"Previous goal was: {previous_goal}. Adapt immediately without restarting."
+            )
+            label_prefix = "Voice Interrupt" if src == "voice" else "Mid-Flight Interrupt"
+            await emit_state(
+                AgentPhase.AI_PLANNING,
+                f"Replanning ({src}): {new_instruction}",
+                step=current_step,
+            )
+            await emit_trace(
+                StepTraceEntry(
+                    step=current_step,
+                    phase=AgentPhase.AI_PLANNING,
+                    title=f"{label_prefix} · Replan",
+                    detail=new_instruction,
+                    source="user",
+                )
+            )
+            return True
+
+        session_record: SessionRecord | None = None
         try:
             step = 0
             while step < limit:
@@ -236,6 +406,8 @@ class AgentOrchestrator:
 
                 step += 1
                 metrics.total_steps = step
+
+                await consume_pending_replan(step)
 
                 # ── PHASE 1: OBSERVE ─────────────────────────────────────────
                 await emit_state(
@@ -251,7 +423,7 @@ class AgentOrchestrator:
                 if expected_window_hint is None and state.window_title:
                     expected_window_hint = state.window_title
 
-                # ── PHASE 2: FAST LOCAL (Zero-Token Reliability Engine) ──────
+                # ── PHASE 2: FAST LOCAL (Skill Replay + Zero-Token Reliability) ──
                 chosen_action: PlannedAction | None = None
                 if pending_recovery_action is not None:
                     chosen_action = pending_recovery_action
@@ -261,9 +433,73 @@ class AgentOrchestrator:
                         chosen_action.instruction or "Applying local selective recovery…",
                         step=step,
                     )
+                elif replayer is not None:
+                    # Intercept benign non-sensitive popups before replaying a skill step
+                    if self.settings.enable_local_popup_interceptor:
+                        popup = self.popup_interceptor.inspect(state)
+                        if popup.intercepted and popup.action is not None:
+                            metrics.local_zero_token_actions += 1
+                            metrics.tokens_saved_estimate += popup.tokens_saved_estimate
+                            chosen_action = popup.action
+                            await emit_state(
+                                AgentPhase.FAST_LOCAL,
+                                popup.reason,
+                                step=step,
+                            )
+                            await emit_trace(
+                                StepTraceEntry(
+                                    step=step,
+                                    phase=AgentPhase.FAST_LOCAL,
+                                    title=f"Popup Intercept ({popup.category})",
+                                    detail=popup.reason,
+                                    source="local",
+                                    tokens_used=0,
+                                    tokens_saved_estimate=popup.tokens_saved_estimate,
+                                    duration_ms=obs_ms,
+                                ),
+                                action=popup.action.action,
+                                target_label=popup.action.target_label,
+                                target_rect=popup.action.target_rect,
+                                prev_rect=prev_action_rect,
+                                window_title=state.window_title,
+                            )
+                    if chosen_action is None:
+                        skill_action, sel_match, _raw_step = replayer.next_action(state)
+                        chosen_action = skill_action
+                        if skill_action.action != ActionType.DONE:
+                            metrics.local_zero_token_actions += 1
+                            metrics.tokens_saved_estimate += SKILL_STEP_TOKENS_SAVED
+                            await emit_state(
+                                AgentPhase.FAST_LOCAL,
+                                f"/{replayer.skill.slug} · {skill_action.instruction}",
+                                step=step,
+                            )
+                            skill_target = (
+                                skill_action.target_label or skill_action.app_name or "step"
+                            )
+                            await emit_trace(
+                                StepTraceEntry(
+                                    step=step,
+                                    phase=AgentPhase.FAST_LOCAL,
+                                    title=f"Skill /{replayer.skill.slug} ({sel_match.strategy})",
+                                    detail=(
+                                        f"{action_badge_label(skill_action.action)} → "
+                                        f"{skill_target}"
+                                    ),
+                                    source="skill",
+                                    tokens_used=0,
+                                    tokens_saved_estimate=SKILL_STEP_TOKENS_SAVED,
+                                    duration_ms=obs_ms,
+                                ),
+                                action=skill_action.action,
+                                target_label=skill_action.target_label,
+                                target_rect=skill_action.target_rect,
+                                prev_rect=prev_action_rect,
+                                window_title=state.window_title,
+                            )
                 else:
                     local_action, local_meta = await self._run_fast_local(
-                        prompt=prompt,
+                        prompt=active_prompt,
                         state=state,
                         mode=mode,
                         step=step,
@@ -291,11 +527,17 @@ class AgentOrchestrator:
                                 tokens_used=0,
                                 tokens_saved_estimate=int(local_meta.get("tokens_saved", 0)),
                                 duration_ms=obs_ms,
-                            )
+                            ),
+                            action=chosen_action.action,
+                            target_label=chosen_action.target_label,
+                            target_rect=chosen_action.target_rect,
+                            prev_rect=prev_action_rect,
+                            window_title=state.window_title,
                         )
 
                 # ── PHASE 3: AI PLANNING (with conditional Vision Fallback) ──
                 if chosen_action is None:
+                    await consume_pending_replan(step)
                     vision_frame = None
                     if self.settings.enable_vision_fallback:
                         should_vision, vision_reason = needs_vision_fallback(
@@ -324,7 +566,7 @@ class AgentOrchestrator:
                     try:
                         plan_res = await self.planner.plan(
                             PlanRequest(
-                                prompt=prompt,
+                                prompt=active_prompt,
                                 mode=mode,
                                 step=step,
                                 max_steps=limit,
@@ -344,7 +586,8 @@ class AgentOrchestrator:
                                 title="Planner Error",
                                 detail=str(exc),
                                 source="system",
-                            )
+                            ),
+                            window_title=state.window_title,
                         )
                         break
 
@@ -353,6 +596,15 @@ class AgentOrchestrator:
                     chosen_action = self._ground_action_rect(plan_res.action, state)
                     last_feedback = ""
 
+                    thumb_url = (
+                        f"data:{vision_frame.mime_type};base64,{vision_frame.base64_data}"
+                        if (
+                            vision_frame is not None
+                            and self.settings.capture_history_thumbnails
+                            and vision_frame.byte_size <= 48_000
+                        )
+                        else None
+                    )
                     await emit_trace(
                         StepTraceEntry(
                             step=step,
@@ -362,13 +614,23 @@ class AgentOrchestrator:
                             source="mock" if chosen_action.source == "mock" else "llm",
                             tokens_used=plan_res.tokens_used,
                             duration_ms=plan_res.latency_ms,
-                        )
+                        ),
+                        action=chosen_action.action,
+                        target_label=chosen_action.target_label,
+                        target_rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
+                        window_title=state.window_title,
+                        thumbnail_data_url=thumb_url,
                     )
 
                 if self._stop_event.is_set():
                     final_phase = AgentPhase.STOPPED
                     final_status = "Halted by Emergency Stop (Esc)."
                     break
+
+                # If user interrupted via voice/text while planning, skip stale action & replan
+                if self._pending_replan is not None:
+                    continue
 
                 # Terminal DONE check
                 if chosen_action.action == ActionType.DONE:
@@ -380,15 +642,19 @@ class AgentOrchestrator:
                             phase=AgentPhase.COMPLETED,
                             title="Completed",
                             detail=final_status,
-                            source="system",
+                            source="skill" if chosen_action.source == "local_skill" else "system",
                             verified=True,
-                        )
+                        ),
+                        action=ActionType.DONE,
+                        window_title=state.window_title,
                     )
                     break
 
                 # ── PHASE 4: SAFETY CHECK (Human-in-the-Loop Gate) ───────────
                 target_el = state.find_by_ref(chosen_action.target_ref)
                 safety = self.safety_guard.evaluate(chosen_action, state, target_el)
+                badge = action_badge_label(chosen_action.action)
+                is_skill_step = chosen_action.source == "local_skill"
 
                 # ── MODE B: COPILOT_AR (ZERO automatic clicks!) ──────────────
                 if mode == AgentMode.COPILOT_AR:
@@ -399,9 +665,11 @@ class AgentOrchestrator:
                     if safety.is_paused:
                         guide_text = f"⚠ Sensitive: {guide_text}"
 
+                    action_seq += 1
                     highlight = HighlightPayload(
                         visible=chosen_action.target_rect is not None,
                         rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
                         label=chosen_action.target_label or chosen_action.action.value.upper(),
                         instruction=guide_text,
                         step_index=step,
@@ -409,6 +677,9 @@ class AgentOrchestrator:
                         variant=variant,
                         target_ref=chosen_action.target_ref,
                         action=chosen_action.action,
+                        action_badge=badge,
+                        action_seq=action_seq,
+                        is_skill_replay=is_skill_step,
                         window_title=state.window_title,
                     )
                     # Arm wait event BEFORE emitting GUIDING so synchronous/fast clients cannot race
@@ -430,7 +701,12 @@ class AgentOrchestrator:
                             title=f"Guide: {guide_target}",
                             detail=guide_text,
                             source="safety" if safety.is_paused else "system",
-                        )
+                        ),
+                        action=chosen_action.action,
+                        target_label=guide_target,
+                        target_rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
+                        window_title=state.window_title,
                     )
 
                     signal = await self._wait_for_copilot_advance()
@@ -438,11 +714,15 @@ class AgentOrchestrator:
                         final_phase = AgentPhase.STOPPED
                         final_status = "Co-Pilot session stopped (Esc)."
                         break
+                    if signal == "replan" or self._pending_replan is not None:
+                        continue
                     if signal == "complete":
                         final_phase = AgentPhase.COMPLETED
                         final_status = "Co-Pilot guidance marked complete by user."
                         break
 
+                    if chosen_action.target_rect is not None:
+                        prev_action_rect = chosen_action.target_rect
                     history.append(
                         f"Guided({signal}): {chosen_action.action.value} "
                         f"{chosen_action.target_label}"
@@ -469,9 +749,11 @@ class AgentOrchestrator:
                         window_title=state.window_title,
                         command_preview=cmd_preview,
                     )
+                    action_seq += 1
                     safety_highlight = HighlightPayload(
                         visible=chosen_action.target_rect is not None,
                         rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
                         label=f"SAFETY PAUSE · {safety.risk_level.value}",
                         instruction=safety.summary,
                         step_index=step,
@@ -479,6 +761,9 @@ class AgentOrchestrator:
                         variant="safety",
                         target_ref=chosen_action.target_ref,
                         action=chosen_action.action,
+                        action_badge=badge,
+                        action_seq=action_seq,
+                        is_skill_replay=is_skill_step,
                         window_title=state.window_title,
                     )
                     # Arm pending confirmation BEFORE emitting SAFETY_PAUSE to avoid response races
@@ -501,7 +786,12 @@ class AgentOrchestrator:
                             title=f"Safety Pause ({safety.risk_level.value})",
                             detail=safety.reason,
                             source="safety",
-                        )
+                        ),
+                        action=chosen_action.action,
+                        target_label=confirm_target,
+                        target_rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
+                        window_title=state.window_title,
                     )
 
                     decision = await self._wait_for_safety_decision()
@@ -509,6 +799,8 @@ class AgentOrchestrator:
                         final_phase = AgentPhase.STOPPED
                         final_status = "Halted during Safety Pause (Esc)."
                         break
+                    if decision == "replan" or self._pending_replan is not None:
+                        continue
 
                     if decision != "approve":
                         await emit_trace(
@@ -519,7 +811,11 @@ class AgentOrchestrator:
                                 detail=f"User denied: {safety.summary}",
                                 source="user",
                                 verified=False,
-                            )
+                            ),
+                            action=chosen_action.action,
+                            target_label=confirm_target,
+                            target_rect=chosen_action.target_rect,
+                            window_title=state.window_title,
                         )
                         if self.stop_on_safety_reject:
                             final_phase = AgentPhase.STOPPED
@@ -541,13 +837,19 @@ class AgentOrchestrator:
                             title="Action Approved",
                             detail=f"User approved: {safety.summary}",
                             source="user",
-                        )
+                        ),
+                        action=chosen_action.action,
+                        target_label=confirm_target,
+                        target_rect=chosen_action.target_rect,
+                        window_title=state.window_title,
                     )
 
-                # ── PHASE 5: ACT ─────────────────────────────────────────────
+                # ── PHASE 5: ACT (with Ghost Cursor vector & ripple telemetry) ─
+                action_seq += 1
                 act_highlight = HighlightPayload(
                     visible=chosen_action.target_rect is not None,
                     rect=chosen_action.target_rect,
+                    prev_rect=prev_action_rect,
                     label=chosen_action.target_label or chosen_action.action.value.upper(),
                     instruction=chosen_action.instruction
                     or f"Executing {chosen_action.action.value}",
@@ -556,6 +858,9 @@ class AgentOrchestrator:
                     variant="active",
                     target_ref=chosen_action.target_ref,
                     action=chosen_action.action,
+                    action_badge=badge,
+                    action_seq=action_seq,
+                    is_skill_replay=is_skill_step,
                     window_title=state.window_title,
                 )
                 await emit_state(
@@ -569,6 +874,19 @@ class AgentOrchestrator:
                 exec_result = await asyncio.to_thread(self.executor.execute, chosen_action)
                 if exec_result.success:
                     self._apply_mock_simulation(mock_sim_state, chosen_action)
+                    if chosen_action.source != "local_popup":
+                        recorded_skill_steps.append(
+                            build_skill_step_from_action(
+                                index=len(recorded_skill_steps) + 1,
+                                action=chosen_action,
+                                state=state,
+                                point=exec_result.click_point,
+                            )
+                        )
+                    if self.skill_recorder is not None and self.skill_recorder.is_recording:
+                        self.skill_recorder.record_action(
+                            chosen_action, state, point=exec_result.click_point
+                        )
 
                 if self.settings.step_delay_ms > 0 and not self._stop_event.is_set():
                     await self._interruptible_sleep(self.settings.step_delay_ms / 1000.0)
@@ -596,7 +914,22 @@ class AgentOrchestrator:
                     expected_window_hint=expected_window_hint,
                 )
 
-                if verification.verified:
+                soft_skill_ok = (
+                    is_skill_step
+                    and exec_result.success
+                    and chosen_action.action
+                    in {
+                        ActionType.CLICK,
+                        ActionType.DOUBLE_CLICK,
+                        ActionType.RIGHT_CLICK,
+                        ActionType.HOTKEY,
+                        ActionType.SCROLL,
+                        ActionType.WAIT,
+                        ActionType.FOCUS_WINDOW,
+                    }
+                )
+
+                if verification.verified or soft_skill_ok:
                     consecutive_failures = 0
                     executed_label = chosen_action.target_label or chosen_action.app_name or ""
                     history.append(f"Executed: {chosen_action.action.value}:{executed_label}")
@@ -609,19 +942,35 @@ class AgentOrchestrator:
                         step=step,
                         highlight=verified_hl,
                     )
+                    verify_source: Literal["local", "skill", "system"] = (
+                        "skill"
+                        if is_skill_step
+                        else "local"
+                        if chosen_action.source.startswith("local_")
+                        else "system"
+                    )
                     await emit_trace(
                         StepTraceEntry(
                             step=step,
                             phase=AgentPhase.VERIFYING,
                             title=f"Verified ({chosen_action.action.value})",
-                            detail=verification.reason,
-                            source="local"
-                            if chosen_action.source.startswith("local_")
-                            else "system",
+                            detail=(
+                                verification.reason
+                                if verification.verified
+                                else "Skill step executed cleanly (screen diff optional)."
+                            ),
+                            source=verify_source,
                             verified=True,
                             duration_ms=exec_result.duration_ms,
-                        )
+                        ),
+                        action=chosen_action.action,
+                        target_label=executed_label,
+                        target_rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
+                        window_title=after_state.window_title,
                     )
+                    if chosen_action.target_rect is not None:
+                        prev_action_rect = chosen_action.target_rect
                 else:
                     consecutive_failures += 1
                     metrics.recoveries_triggered += 1
@@ -635,7 +984,12 @@ class AgentOrchestrator:
                             source="local",
                             verified=False,
                             duration_ms=exec_result.duration_ms,
-                        )
+                        ),
+                        action=chosen_action.action,
+                        target_label=chosen_action.target_label,
+                        target_rect=chosen_action.target_rect,
+                        prev_rect=prev_action_rect,
+                        window_title=after_state.window_title,
                     )
 
                     if verification.strategy == RecoveryStrategy.ABORT_LOOP:
@@ -654,6 +1008,7 @@ class AgentOrchestrator:
             self._active = False
             self._copilot_waiting = False
             self._pending_confirmation_id = None
+            self._pending_replan = None
             await emit_state(
                 final_phase,
                 final_status,
@@ -662,6 +1017,25 @@ class AgentOrchestrator:
                 highlight=HighlightPayload(visible=False),
                 safety_prompt=None,
             )
+            session_record = SessionRecord(
+                run_id=run_id,
+                prompt=prompt,
+                mode=mode,
+                final_phase=final_phase,
+                status_text=final_status,
+                started_at=started_at,
+                ended_at=utc_now_iso(),
+                duration_ms=round((time.perf_counter() - run_started_perf) * 1000.0, 1),
+                steps_executed=metrics.total_steps,
+                metrics=metrics.model_copy(),
+                replan_prompts=list(replan_prompts),
+                skill_slug=skill.slug if skill is not None else None,
+                timeline=timeline,
+                recorded_skill_steps=recorded_skill_steps,
+            )
+            if self.on_session_complete is not None:
+                with contextlib.suppress(Exception):
+                    await self.on_session_complete(session_record)
 
         return RunSummary(
             run_id=run_id,
@@ -672,6 +1046,10 @@ class AgentOrchestrator:
             metrics=metrics,
             trace=trace,
             highlights_emitted=highlights,
+            replan_prompts=replan_prompts,
+            skill_slug=skill.slug if skill is not None else None,
+            recorded_skill_steps=recorded_skill_steps,
+            session_record=session_record,
         )
 
     async def _observe_compact(self) -> CompactScreenState:
@@ -734,19 +1112,33 @@ class AgentOrchestrator:
                 )
         return action
 
-    async def _wait_for_safety_decision(self) -> Literal["approve", "reject"]:
+    async def _wait_for_safety_decision(self) -> Literal["approve", "reject", "replan"]:
         await self._safety_event.wait()
         self._pending_confirmation_id = None
         return self._safety_decision or "reject"
 
-    async def _wait_for_copilot_advance(self) -> Literal["next", "skip", "complete"]:
+    async def _wait_for_copilot_advance(
+        self,
+    ) -> Literal["next", "skip", "complete", "replan"]:
         await self._copilot_event.wait()
         self._copilot_waiting = False
         return self._copilot_signal
 
     async def _interruptible_sleep(self, seconds: float) -> None:
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+        stop_wait = asyncio.create_task(self._stop_event.wait())
+        replan_wait = asyncio.create_task(self._replan_event.wait())
+        try:
+            await asyncio.wait(
+                {stop_wait, replan_wait},
+                timeout=seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            for task in (stop_wait, replan_wait):
+                if not task.done():
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
 
     @staticmethod
     def _build_command_preview(action: PlannedAction) -> str:

@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   screen,
+  session,
   Tray,
   type Rectangle,
 } from 'electron';
@@ -19,9 +20,12 @@ interface ScreenRect {
   bottom: number;
 }
 
+type ThemeId = 'obsidian' | 'carbon' | 'alabaster';
+
 interface HighlightUpdate {
   visible: boolean;
   rect: ScreenRect | null;
+  prev_rect?: ScreenRect | null;
   label: string;
   instruction: string;
   step_index: number;
@@ -29,16 +33,23 @@ interface HighlightUpdate {
   variant: 'active' | 'guide' | 'safety' | 'verified' | 'error';
   target_ref: string | null;
   action: string | null;
+  action_badge?: string;
+  action_seq?: number;
+  is_skill_replay?: boolean;
   window_title: string;
   mode?: 'AUTO_ACT' | 'COPILOT_AR';
+  theme?: ThemeId;
 }
 
 type HudLayoutMode =
   | 'onboarding'
   | 'command'
   | 'command_settings'
+  | 'command_skills'
+  | 'command_history'
   | 'pill'
   | 'pill_trace'
+  | 'pill_interrupt'
   | 'pill_safety';
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
@@ -51,6 +62,7 @@ let tray: Tray | null = null;
 let isAgentActive = false;
 let isKillSwitchRegistered = false;
 let currentLayout: HudLayoutMode = 'command';
+let currentTheme: ThemeId = 'obsidian';
 let overlayOrigin = { x: 0, y: 0, width: 1920, height: 1080 };
 let isQuitting = false;
 let shutdownComplete = false;
@@ -59,12 +71,15 @@ const LAYOUT_DIMENSIONS: Record<
   HudLayoutMode,
   { width: number; height: number; anchor: 'center' | 'top' }
 > = {
-  onboarding: { width: 700, height: 390, anchor: 'center' },
-  command: { width: 700, height: 396, anchor: 'center' },
-  command_settings: { width: 700, height: 580, anchor: 'center' },
-  pill: { width: 668, height: 70, anchor: 'top' },
-  pill_trace: { width: 668, height: 356, anchor: 'top' },
-  pill_safety: { width: 668, height: 390, anchor: 'top' },
+  onboarding: { width: 716, height: 400, anchor: 'center' },
+  command: { width: 716, height: 408, anchor: 'center' },
+  command_settings: { width: 716, height: 640, anchor: 'center' },
+  command_skills: { width: 716, height: 590, anchor: 'center' },
+  command_history: { width: 716, height: 596, anchor: 'center' },
+  pill: { width: 696, height: 70, anchor: 'top' },
+  pill_interrupt: { width: 696, height: 146, anchor: 'top' },
+  pill_trace: { width: 696, height: 356, anchor: 'top' },
+  pill_safety: { width: 696, height: 396, anchor: 'top' },
 };
 
 function computeVirtualDesktopBounds(): Rectangle {
@@ -315,11 +330,32 @@ function toggleCommandBar(): void {
   }
 }
 
-function buildStealthTrayIcon(): Electron.NativeImage {
+function triggerVoiceToggle(): void {
+  if (!hudWindow || hudWindow.isDestroyed()) return;
+  if (!hudWindow.isVisible()) {
+    const nextLayout: HudLayoutMode = isAgentActive
+      ? currentLayout
+      : currentLayout === 'onboarding' || currentLayout.startsWith('command')
+        ? currentLayout
+        : 'command';
+    positionHudWindow(nextLayout);
+    hudWindow.show();
+  }
+  hudWindow.focus();
+  hudWindow.webContents.send('ghost:voice-toggle');
+}
+
+function buildStealthTrayIcon(theme: ThemeId = currentTheme): Electron.NativeImage {
+  const palette =
+    theme === 'carbon'
+      ? { bg: '#0E1014', stroke: '#2C3340', accent: '#2563EB', dot: '#E11D48' }
+      : theme === 'alabaster'
+        ? { bg: '#F6F7F9', stroke: '#94A3B8', accent: '#0284C7', dot: '#0F172A' }
+        : { bg: '#0B0D11', stroke: '#2A3246', accent: '#38BDF8', dot: '#38BDF8' };
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect x="2" y="2" width="28" height="28" rx="6" fill="#0B0D11" stroke="#2A3246" stroke-width="2"/>
-    <path d="M9 13V9h4M19 9h4v4M23 19v4h-4M13 23H9v-4" stroke="#38BDF8" stroke-width="2.4" fill="none" stroke-linecap="square"/>
-    <rect x="14" y="14" width="4" height="4" fill="#38BDF8"/>
+    <rect x="2" y="2" width="28" height="28" rx="6" fill="${palette.bg}" stroke="${palette.stroke}" stroke-width="2"/>
+    <path d="M9 13V9h4M19 9h4v4M23 19v4h-4M13 23H9v-4" stroke="${palette.accent}" stroke-width="2.4" fill="none" stroke-linecap="square"/>
+    <rect x="14" y="14" width="4" height="4" fill="${palette.dot}"/>
   </svg>`;
   return nativeImage.createFromDataURL(
     `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
@@ -327,10 +363,11 @@ function buildStealthTrayIcon(): Electron.NativeImage {
 }
 
 function setupTray(): void {
-  tray = new Tray(buildStealthTrayIcon());
-  tray.setToolTip(`GhostOS v${app.getVersion()} — Alt+Space to open Command Bar`);
+  tray = new Tray(buildStealthTrayIcon(currentTheme));
+  tray.setToolTip(`GhostOS v${app.getVersion()} — Alt+Space Command · Alt+V Voice`);
   const menu = Menu.buildFromTemplate([
     { label: 'Toggle Command Bar (Alt+Space)', click: () => toggleCommandBar() },
+    { label: 'Voice Command / Interrupt (Alt+V)', click: () => triggerVoiceToggle() },
     {
       label: 'Emergency Stop (Esc)',
       click: () => {
@@ -352,6 +389,20 @@ function setupTray(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle('ghost:get-backend-config', () => sidecar.endpoints);
+  ipcMain.handle('ghost:get-theme', () => currentTheme);
+
+  ipcMain.on('ghost:set-theme', (_event, nextTheme: ThemeId) => {
+    if (nextTheme !== 'obsidian' && nextTheme !== 'carbon' && nextTheme !== 'alabaster') {
+      return;
+    }
+    currentTheme = nextTheme;
+    if (overlayWindow && !overlayWindow.isDestroyed()) {
+      overlayWindow.webContents.send('ghost:theme-changed', nextTheme);
+    }
+    if (tray && !tray.isDestroyed()) {
+      tray.setImage(buildStealthTrayIcon(nextTheme));
+    }
+  });
 
   ipcMain.on(
     'ghost:set-hud-layout',
@@ -397,6 +448,9 @@ function registerIpcHandlers(): void {
     }
 
     const mappedRect = mapPhysicalRectToOverlayDip(payload.rect);
+    const mappedPrevRect = payload.prev_rect
+      ? mapPhysicalRectToOverlayDip(payload.prev_rect)
+      : null;
     overlayWindow.setIgnoreMouseEvents(true, { forward: true });
     if (!overlayWindow.isVisible()) {
       overlayWindow.showInactive();
@@ -404,6 +458,8 @@ function registerIpcHandlers(): void {
     overlayWindow.webContents.send('ghost:overlay-render', {
       ...payload,
       rect: mappedRect,
+      prev_rect: mappedPrevRect,
+      theme: payload.theme || currentTheme,
       viewport: { width: overlayOrigin.width, height: overlayOrigin.height },
     });
   });
@@ -426,12 +482,24 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    // Allow local HUD microphone access strictly for voice dictation (Web Speech / audio fallback)
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      if (permission === 'media') {
+        callback(true);
+        return;
+      }
+      callback(false);
+    });
+
     registerIpcHandlers();
     // In production packaged mode, spin up the local-only ghost-os-backend.exe sidecar first
     await sidecar.start();
 
     hudWindow = createHudWindow();
     overlayWindow = createOverlayWindow();
+    overlayWindow.webContents.once('did-finish-load', () => {
+      overlayWindow?.webContents.send('ghost:theme-changed', currentTheme);
+    });
     setupTray();
 
     const registered = globalShortcut.register('Alt+Space', () => {
@@ -442,6 +510,10 @@ if (!gotSingleInstanceLock) {
         toggleCommandBar();
       });
     }
+
+    globalShortcut.register('Alt+V', () => {
+      triggerVoiceToggle();
+    });
 
     screen.on('display-added', syncDisplayBounds);
     screen.on('display-removed', syncDisplayBounds);

@@ -2,6 +2,194 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================================
+   GhostOS v2.0.0 — Precision Instrument Multi-Theme Token System
+   Strictly zero generic purple/neon gradients. Flat high-craft hardware panels.
+   ============================================================================ */
+
+:root,
+[data-theme='obsidian'] {
+  color-scheme: dark;
+  --g-950: 11 13 17;
+  --g-925: 15 19 26;
+  --g-900: 20 24 33;
+  --g-850: 26 32 44;
+  --g-800: 32 39 54;
+  --g-700: 39 46 64;
+  --g-600: 53 63 87;
+
+  --g-ink-primary: 241 245 249;
+  --g-ink-secondary: 156 168 188;
+  --g-ink-muted: 100 113 136;
+  --g-on-accent: 11 13 17;
+
+  --g-accent: 56 189 248;
+  --g-accent-bright: 125 211 252;
+  --g-accent-text: 56 189 248;
+  --g-accent-secondary: 56 189 248;
+  --g-accent-soft: rgba(56, 189, 248, 0.11);
+  --g-accent-line: rgba(56, 189, 248, 0.48);
+
+  --g-amber: 245 158 11;
+  --g-amber-solid: 245 158 11;
+  --g-amber-soft: rgba(245, 158, 11, 0.12);
+  --g-amber-line: rgba(245, 158, 11, 0.52);
+
+  --g-crimson: 239 68 68;
+  --g-crimson-soft: rgba(239, 68, 68, 0.13);
+  --g-crimson-line: rgba(239, 68, 68, 0.58);
+
+  --g-verified: 16 185 129;
+  --g-verified-soft: rgba(16, 185, 129, 0.12);
+  --g-verified-line: rgba(16, 185, 129, 0.42);
+
+  --g-shell-bg: rgba(11, 13, 17, 0.965);
+  --g-pill-bg: rgba(11, 13, 17, 0.975);
+  --g-shell-border: #272e40;
+  --g-pill-border: #2a3246;
+  --g-shadow-shell:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 0.5px rgba(0, 0, 0, 0.72),
+    0 24px 62px -14px rgba(0, 0, 0, 0.9);
+  --g-shadow-pill:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.75),
+    0 16px 42px -10px rgba(0, 0, 0, 0.92);
+  --g-shadow-safety:
+    inset 0 1px 0 rgba(245, 158, 11, 0.22),
+    0 0 0 1px rgba(245, 158, 11, 0.55),
+    0 24px 56px -12px rgba(0, 0, 0, 0.92);
+  --g-surface-inset: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  --g-keycap-bg: #141821;
+  --g-keycap-border: #2a3246;
+  --g-keycap-bottom: #3a455f;
+  --g-keycap-ink: #a6b2c6;
+  --g-scroll-thumb: #272e40;
+  --g-scroll-thumb-hover: #3a455f;
+}
+
+/* Carbon Motorsport: Matte Graphite #0E1014 + Electric Blue #2563EB + Crimson #E11D48 */
+[data-theme='carbon'] {
+  color-scheme: dark;
+  --g-950: 14 16 20;
+  --g-925: 18 21 27;
+  --g-900: 23 27 34;
+  --g-850: 29 34 43;
+  --g-800: 36 42 53;
+  --g-700: 44 51 64;
+  --g-600: 60 69 86;
+
+  --g-ink-primary: 243 244 246;
+  --g-ink-secondary: 161 169 184;
+  --g-ink-muted: 111 120 138;
+  --g-on-accent: 248 250 252;
+
+  --g-accent: 37 99 235;
+  --g-accent-bright: 59 130 246;
+  --g-accent-text: 96 165 250;
+  --g-accent-secondary: 225 29 72;
+  --g-accent-soft: rgba(37, 99, 235, 0.16);
+  --g-accent-line: rgba(37, 99, 235, 0.62);
+
+  --g-amber: 245 158 11;
+  --g-amber-solid: 245 158 11;
+  --g-amber-soft: rgba(245, 158, 11, 0.13);
+  --g-amber-line: rgba(245, 158, 11, 0.55);
+
+  --g-crimson: 225 29 72;
+  --g-crimson-soft: rgba(225, 29, 72, 0.16);
+  --g-crimson-line: rgba(225, 29, 72, 0.65);
+
+  --g-verified: 16 185 129;
+  --g-verified-soft: rgba(16, 185, 129, 0.12);
+  --g-verified-line: rgba(16, 185, 129, 0.44);
+
+  --g-shell-bg: rgba(14, 16, 20, 0.975);
+  --g-pill-bg: rgba(14, 16, 20, 0.98);
+  --g-shell-border: #2c3340;
+  --g-pill-border: #323a4a;
+  --g-shadow-shell:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 0.5px rgba(0, 0, 0, 0.8),
+    0 24px 62px -14px rgba(0, 0, 0, 0.94);
+  --g-shadow-pill:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 0 0 0.5px rgba(0, 0, 0, 0.82),
+    0 16px 42px -10px rgba(0, 0, 0, 0.94);
+  --g-shadow-safety:
+    inset 0 1px 0 rgba(225, 29, 72, 0.25),
+    0 0 0 1px rgba(245, 158, 11, 0.58),
+    0 24px 56px -12px rgba(0, 0, 0, 0.95);
+  --g-surface-inset: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  --g-keycap-bg: #171b22;
+  --g-keycap-border: #2f3746;
+  --g-keycap-bottom: #414b5f;
+  --g-keycap-ink: #b2bac9;
+  --g-scroll-thumb: #2f3746;
+  --g-scroll-thumb-hover: #465168;
+}
+
+/* Alabaster Daylight: Precision Light #F6F7F9 + Razor-Sharp Graphite Contrast */
+[data-theme='alabaster'] {
+  color-scheme: light;
+  --g-950: 246 247 249;
+  --g-925: 238 240 244;
+  --g-900: 255 255 255;
+  --g-850: 231 235 240;
+  --g-800: 220 225 233;
+  --g-700: 201 209 221;
+  --g-600: 148 160 179;
+
+  --g-ink-primary: 15 23 42;
+  --g-ink-secondary: 51 65 85;
+  --g-ink-muted: 100 116 139;
+  --g-on-accent: 255 255 255;
+
+  --g-accent: 2 132 199;
+  --g-accent-bright: 3 105 161;
+  --g-accent-text: 3 105 161;
+  --g-accent-secondary: 15 23 42;
+  --g-accent-soft: rgba(2, 132, 199, 0.10);
+  --g-accent-line: rgba(2, 132, 199, 0.45);
+
+  --g-amber: 180 83 9;
+  --g-amber-solid: 217 119 6;
+  --g-amber-soft: rgba(217, 119, 6, 0.11);
+  --g-amber-line: rgba(180, 83, 9, 0.45);
+
+  --g-crimson: 220 38 38;
+  --g-crimson-soft: rgba(220, 38, 38, 0.09);
+  --g-crimson-line: rgba(220, 38, 38, 0.45);
+
+  --g-verified: 5 150 105;
+  --g-verified-soft: rgba(5, 150, 105, 0.10);
+  --g-verified-line: rgba(5, 150, 105, 0.40);
+
+  --g-shell-bg: rgba(246, 247, 249, 0.985);
+  --g-pill-bg: rgba(255, 255, 255, 0.985);
+  --g-shell-border: #c2cbd8;
+  --g-pill-border: #bac4d4;
+  --g-shadow-shell:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 0.5px rgba(15, 23, 42, 0.09),
+    0 22px 48px -12px rgba(15, 23, 42, 0.24);
+  --g-shadow-pill:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 0 0.5px rgba(15, 23, 42, 0.1),
+    0 14px 32px -8px rgba(15, 23, 42, 0.2);
+  --g-shadow-safety:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(180, 83, 9, 0.45),
+    0 22px 48px -12px rgba(15, 23, 42, 0.26);
+  --g-surface-inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --g-keycap-bg: #ffffff;
+  --g-keycap-border: #c9d1dd;
+  --g-keycap-bottom: #a3b0c4;
+  --g-keycap-ink: #334155;
+  --g-scroll-thumb: #c2cbd8;
+  --g-scroll-thumb-hover: #94a0b3;
+}
+
 @layer base {
   html,
   body,
@@ -17,12 +205,12 @@
   }
 
   select option {
-    background-color: #0b0d11;
-    color: #f1f5f9;
+    background-color: rgb(var(--g-900));
+    color: rgb(var(--g-ink-primary));
   }
 
   select option:disabled {
-    color: #647188;
+    color: rgb(var(--g-ink-muted));
   }
 }
 
@@ -35,29 +223,23 @@
   -webkit-app-region: no-drag;
 }
 
-/* Precision specular top hairline for Stealth Obsidian surfaces (strictly zero purple/neon glow) */
+/* Precision instrument surfaces */
 .obsidian-shell {
-  background-color: rgba(11, 13, 17, 0.965);
-  border: 1px solid #272e40;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.07),
-    0 0 0 0.5px rgba(0, 0, 0, 0.7),
-    0 24px 62px -14px rgba(0, 0, 0, 0.9);
+  background-color: var(--g-shell-bg);
+  border: 1px solid var(--g-shell-border);
+  box-shadow: var(--g-shadow-shell);
 }
 
 .obsidian-pill {
-  background-color: rgba(11, 13, 17, 0.97);
-  border: 1px solid #2a3246;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 0 0 0.5px rgba(0, 0, 0, 0.75),
-    0 16px 42px -10px rgba(0, 0, 0, 0.92);
+  background-color: var(--g-pill-bg);
+  border: 1px solid var(--g-pill-border);
+  box-shadow: var(--g-shadow-pill);
 }
 
 .obsidian-surface {
-  background-color: #141821;
-  border: 1px solid #272e40;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  background-color: rgb(var(--g-900));
+  border: 1px solid rgb(var(--g-700));
+  box-shadow: var(--g-surface-inset);
 }
 
 /* Crisp hardware-instrument keycap */
@@ -69,16 +251,45 @@
   min-width: 18px;
   padding: 0 5px;
   border-radius: 3.5px;
-  background-color: #141821;
-  border: 1px solid #2a3246;
+  background-color: var(--g-keycap-bg);
+  border: 1px solid var(--g-keycap-border);
   border-bottom-width: 1.5px;
-  border-bottom-color: #3a455f;
-  color: #a6b2c6;
-  font-family: 'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  border-bottom-color: var(--g-keycap-bottom);
+  color: var(--g-keycap-ink);
+  font-family:
+    'JetBrains Mono Variable', 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
   font-size: 9.5px;
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0.02em;
+}
+
+/* Precision range scrubber for Time-Travel Replay Drawer */
+.ghost-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: rgb(var(--g-800));
+  outline: none;
+  cursor: pointer;
+}
+
+.ghost-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  background: rgb(var(--g-accent));
+  border: 1.5px solid rgb(var(--g-950));
+  box-shadow: 0 0 0 1px rgb(var(--g-accent));
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.ghost-scrubber::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
 }
 
 /* Thin stealth scrollbar */
@@ -92,12 +303,12 @@
 }
 
 .stealth-scroll::-webkit-scrollbar-thumb {
-  background: #272e40;
+  background: var(--g-scroll-thumb);
   border-radius: 9999px;
 }
 
 .stealth-scroll::-webkit-scrollbar-thumb:hover {
-  background: #3a455f;
+  background: var(--g-scroll-thumb-hover);
 }
 
 /* Subtle micro-reduce-motion accessibility respect */

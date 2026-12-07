@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { CommandBar } from '@/components/CommandBar';
+import { CommandBar, type CommandDrawerTab } from '@/components/CommandBar';
 import { DynamicPill } from '@/components/DynamicPill';
 import { FirstRunSetup } from '@/components/FirstRunSetup';
+import { applyThemeToDocument, loadSavedTheme, saveTheme } from '@/lib/themes';
 import {
   DEFAULT_API_URL,
   DEFAULT_WS_URL,
   GhostWsClient,
+  fetchSessions,
+  fetchSkills,
   type ConnectionState,
 } from '@/lib/wsClient';
 import {
@@ -14,11 +17,16 @@ import {
   type AgentMode,
   type ConfigUpdatePayload,
   type DemoScenario,
+  type HighlightPayload,
   type HudLayoutMode,
   type PublicConfig,
+  type RecordingStatus,
   type ServerWsMessage,
+  type SessionSummary,
+  type SkillSummary,
   type StateEventMessage,
   type StepTraceEntry,
+  type ThemeId,
 } from '@/types/protocol';
 
 const SETUP_STORAGE_KEY = 'ghostos:setup_v1_done';
@@ -39,6 +47,35 @@ function markFirstRunComplete(): void {
   }
 }
 
+const EMPTY_HIGHLIGHT: HighlightPayload = {
+  visible: false,
+  rect: null,
+  prev_rect: null,
+  label: '',
+  instruction: '',
+  step_index: 0,
+  total_steps: null,
+  variant: 'active',
+  target_ref: null,
+  action: null,
+  action_badge: '',
+  action_seq: 0,
+  is_skill_replay: false,
+  window_title: '',
+};
+
+const EMPTY_RECORDING: RecordingStatus = {
+  recording: false,
+  watch_os: false,
+  name: '',
+  slug: '',
+  description: '',
+  tags: [],
+  started_at: null,
+  step_count: 0,
+  steps: [],
+};
+
 const INITIAL_STATE: StateEventMessage = {
   type: 'state_update',
   run_id: null,
@@ -49,18 +86,9 @@ const INITIAL_STATE: StateEventMessage = {
   step: 0,
   max_steps: 15,
   status_text: 'Ready',
-  highlight: {
-    visible: false,
-    rect: null,
-    label: '',
-    instruction: '',
-    step_index: 0,
-    total_steps: null,
-    variant: 'active',
-    target_ref: null,
-    action: null,
-    window_title: '',
-  },
+  skill_slug: null,
+  replan_count: 0,
+  highlight: EMPTY_HIGHLIGHT,
   safety_prompt: null,
   metrics: {
     total_steps: 0,
@@ -95,25 +123,70 @@ export const HudApp: React.FC = () => {
   });
   const [endpointsReady, setEndpointsReady] = useState<boolean>(!window.ghostAPI?.getBackendConfig);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
+  const [theme, setTheme] = useState<ThemeId>(() => loadSavedTheme());
   const [agentState, setAgentState] = useState<StateEventMessage>(INITIAL_STATE);
   const [config, setConfig] = useState<Partial<PublicConfig>>(INITIAL_STATE.config);
   const [prompt, setPrompt] = useState<string>('');
   const [mode, setMode] = useState<AgentMode>('AUTO_ACT');
   const [showOnboarding, setShowOnboarding] = useState<boolean>(() => isFirstRunPending());
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [activeDrawer, setActiveDrawer] = useState<CommandDrawerTab>('none');
   const [traceOpen, setTraceOpen] = useState<boolean>(false);
+  const [interruptOpen, setInterruptOpen] = useState<boolean>(false);
   const [trace, setTrace] = useState<StepTraceEntry[]>([]);
   const [scenarios, setScenarios] = useState<DemoScenario[]>(FALLBACK_DEMO_SCENARIOS);
+  const [skills, setSkills] = useState<SkillSummary[]>([]);
+  const [recording, setRecording] = useState<RecordingStatus>(EMPTY_RECORDING);
+  const [skillsStorageDir, setSkillsStorageDir] = useState<string>('');
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(true);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [focusTrigger, setFocusTrigger] = useState<number>(0);
+  const [voiceTrigger, setVoiceTrigger] = useState<number>(0);
 
   const clientRef = useRef<GhostWsClient | null>(null);
   const lastRunIdRef = useRef<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const themeRef = useRef<ThemeId>(theme);
+  const isActiveRef = useRef<boolean>(false);
+  themeRef.current = theme;
+  isActiveRef.current = agentState.active;
+
+  // Apply & sync theme persistently across Window 1 (HUD) and Window 2 (AR Overlay)
+  useEffect(() => {
+    applyThemeToDocument(theme);
+    saveTheme(theme);
+    window.ghostAPI?.setTheme(theme);
+  }, [theme]);
+
+  const handleThemeChange = useCallback((next: ThemeId) => {
+    setTheme(next);
+  }, []);
+
+  const refreshSkills = useCallback(() => {
+    void fetchSkills(endpoints.apiUrl).then((data) => {
+      if (!data) return;
+      setSkills(data.skills);
+      setRecording(data.recording);
+      setSkillsStorageDir(data.storage_dir);
+    });
+  }, [endpoints.apiUrl]);
+
+  const refreshSessions = useCallback(() => {
+    void fetchSessions(endpoints.apiUrl).then((list) => {
+      setSessions(list);
+    });
+  }, [endpoints.apiUrl]);
 
   const sendEmergencyStop = useCallback((reason = 'hud_button') => {
     clientRef.current?.send({ type: 'emergency_stop', reason });
+  }, []);
+
+  const handlePreviewHighlight = useCallback((payload: HighlightPayload | null) => {
+    if (!payload) {
+      window.ghostAPI?.updateHighlight({ ...EMPTY_HIGHLIGHT, theme: themeRef.current });
+      return;
+    }
+    window.ghostAPI?.updateHighlight({ ...payload, theme: themeRef.current });
   }, []);
 
   // Resolve dynamic backend sidecar port from Electron main process (packaged .exe or dev)
@@ -159,7 +232,7 @@ export const HudApp: React.FC = () => {
             setConfig((prev) => ({ ...prev, ...msg.config }));
           }
           if (msg.active) {
-            setSettingsOpen(false);
+            setActiveDrawer('none');
             setShowOnboarding(false);
           } else if (
             msg.phase === 'COMPLETED' ||
@@ -167,10 +240,17 @@ export const HudApp: React.FC = () => {
             msg.phase === 'ERROR'
           ) {
             setTraceOpen(false);
+            setInterruptOpen(false);
             setBannerDismissed(false);
+            refreshSessions();
+            refreshSkills();
           }
-          // Forward AR target highlight directly to Electron Window 2 (Click-Through Overlay)
-          window.ghostAPI?.updateHighlight({ ...msg.highlight, mode: msg.mode });
+          // Forward AR target highlight + Ghost Cursor telemetry + active theme to Window 2
+          window.ghostAPI?.updateHighlight({
+            ...msg.highlight,
+            mode: msg.mode,
+            theme: themeRef.current,
+          });
           window.ghostAPI?.setAgentActive(msg.active);
         } else if (msg.type === 'trace_entry') {
           setTrace((prev) => [...prev.slice(-79), msg.entry]);
@@ -186,9 +266,9 @@ export const HudApp: React.FC = () => {
       client.dispose();
       clientRef.current = null;
     };
-  }, [endpointsReady, endpoints.wsUrl]);
+  }, [endpointsReady, endpoints.wsUrl, refreshSessions, refreshSkills]);
 
-  // Load quick demo scenarios once backend connects
+  // Load quick demo scenarios, skills & session history once backend connects
   useEffect(() => {
     if (connection !== 'connected') return;
     let cancelled = false;
@@ -202,12 +282,21 @@ export const HudApp: React.FC = () => {
       .catch(() => {
         // Keep built-in fallback scenarios silently
       });
+    refreshSkills();
+    refreshSessions();
     return () => {
       cancelled = true;
     };
-  }, [connection, endpoints.apiUrl]);
+  }, [connection, endpoints.apiUrl, refreshSessions, refreshSkills]);
 
-  // Listen to Electron global hotkeys (Esc kill switch & Alt+Space focus)
+  // Poll skill recording count gently while OS click-watcher recording is active
+  useEffect(() => {
+    if (!recording.recording || connection !== 'connected') return;
+    const timer = window.setInterval(refreshSkills, 1200);
+    return () => window.clearInterval(timer);
+  }, [recording.recording, connection, refreshSkills]);
+
+  // Listen to Electron global hotkeys (Esc kill switch, Alt+Space focus, Alt+V voice)
   useEffect(() => {
     const api = window.ghostAPI;
     if (!api) return;
@@ -217,19 +306,32 @@ export const HudApp: React.FC = () => {
     const unsubFocus = api.onFocusInput(() => {
       setFocusTrigger((n) => n + 1);
     });
+    const unsubVoice = api.onVoiceToggle?.(() => {
+      if (isActiveRef.current) {
+        setInterruptOpen(true);
+      } else {
+        setShowOnboarding(false);
+      }
+      setVoiceTrigger((n) => n + 1);
+    });
     return () => {
       unsubStop();
       unsubFocus();
+      unsubVoice?.();
     };
   }, [sendEmergencyStop]);
 
-  // Local Esc fallback while HUD window itself holds focus during an active session
+  // Local Esc & Alt+V fallback while HUD window holds focus during an active session
   useEffect(() => {
     if (!agentState.active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         sendEmergencyStop('local_hotkey_esc');
+      } else if (e.key.toLowerCase() === 'v' && e.altKey) {
+        e.preventDefault();
+        setInterruptOpen(true);
+        setVoiceTrigger((n) => n + 1);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -242,12 +344,18 @@ export const HudApp: React.FC = () => {
       ? 'pill_safety'
       : traceOpen
         ? 'pill_trace'
-        : 'pill'
+        : interruptOpen
+          ? 'pill_interrupt'
+          : 'pill'
     : showOnboarding
       ? 'onboarding'
-      : settingsOpen
+      : activeDrawer === 'settings'
         ? 'command_settings'
-        : 'command';
+        : activeDrawer === 'skills'
+          ? 'command_skills'
+          : activeDrawer === 'history'
+            ? 'command_history'
+            : 'command';
 
   useEffect(() => {
     const api = window.ghostAPI;
@@ -276,6 +384,7 @@ export const HudApp: React.FC = () => {
     const selectedMode = modeOverride ?? mode;
     setErrorToast(null);
     setTrace([]);
+    handlePreviewHighlight(null);
     const ok = clientRef.current?.send({
       type: 'start_task',
       prompt: text,
@@ -286,11 +395,29 @@ export const HudApp: React.FC = () => {
     }
   };
 
+  const handleReplan = (instruction: string, source: 'voice' | 'text') => {
+    const cleaned = instruction.trim();
+    if (!cleaned) return;
+    const ok = clientRef.current?.send({
+      type: 'replan_task',
+      instruction: cleaned,
+      source,
+    });
+    if (!ok) {
+      void fetch(`${endpoints.apiUrl}/api/replan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction: cleaned, source }),
+      }).catch(() => {
+        setErrorToast('Gagal mengirim mid-flight replan: backend offline.');
+      });
+    }
+  };
+
   const handleSaveConfig = (patch: ConfigUpdatePayload) => {
     setErrorToast(null);
     const ok = clientRef.current?.send({ type: 'update_config', ...patch });
     if (!ok) {
-      // Fallback to REST PATCH if WS is momentarily reconnecting
       void fetch(`${endpoints.apiUrl}/api/config`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -304,7 +431,7 @@ export const HudApp: React.FC = () => {
   const handleCompleteOnboarding = (patch: ConfigUpdatePayload) => {
     markFirstRunComplete();
     setShowOnboarding(false);
-    setSettingsOpen(false);
+    setActiveDrawer('none');
     handleSaveConfig(patch);
     setFocusTrigger((n) => n + 1);
   };
@@ -335,9 +462,13 @@ export const HudApp: React.FC = () => {
           trace={trace}
           traceOpen={traceOpen}
           onToggleTrace={() => setTraceOpen((v) => !v)}
+          interruptOpen={interruptOpen}
+          onToggleInterrupt={() => setInterruptOpen((v) => !v)}
+          onReplan={handleReplan}
           onEmergencyStop={() => sendEmergencyStop('pill_stop_button')}
           onSafetyDecision={handleSafetyDecision}
           onCopilotAdvance={handleCopilotAdvance}
+          voiceTrigger={voiceTrigger}
         />
       ) : showOnboarding ? (
         <FirstRunSetup
@@ -350,20 +481,37 @@ export const HudApp: React.FC = () => {
         <CommandBar
           apiUrl={endpoints.apiUrl}
           portLabel={`127.0.0.1:${endpoints.port}`}
+          theme={theme}
+          onThemeChange={handleThemeChange}
           prompt={prompt}
           onPromptChange={setPrompt}
           mode={mode}
           onModeChange={setMode}
           onSubmit={handleStartTask}
-          onHide={() => window.ghostAPI?.hideHud()}
+          onHide={() => {
+            handlePreviewHighlight(null);
+            window.ghostAPI?.hideHud();
+          }}
           connection={connection}
           state={agentState}
           config={config}
           scenarios={scenarios}
-          settingsOpen={settingsOpen}
-          onToggleSettings={() => setSettingsOpen((v) => !v)}
+          skills={skills}
+          recording={recording}
+          skillsStorageDir={skillsStorageDir}
+          onRefreshSkills={refreshSkills}
+          sessions={sessions}
+          onRefreshSessions={refreshSessions}
+          onPreviewHighlight={handlePreviewHighlight}
+          activeDrawer={activeDrawer}
+          onDrawerChange={(tab) => {
+            if (tab !== 'history') handlePreviewHighlight(null);
+            if (tab === 'skills') refreshSkills();
+            if (tab === 'history') refreshSessions();
+            setActiveDrawer(tab);
+          }}
           onOpenQuickSetup={() => {
-            setSettingsOpen(false);
+            setActiveDrawer('none');
             setShowOnboarding(true);
           }}
           onSaveConfig={handleSaveConfig}
@@ -372,6 +520,7 @@ export const HudApp: React.FC = () => {
           errorToast={errorToast}
           onDismissError={() => setErrorToast(null)}
           focusTrigger={focusTrigger}
+          voiceTrigger={voiceTrigger}
         />
       )}
     </main>

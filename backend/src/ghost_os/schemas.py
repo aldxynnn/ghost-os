@@ -252,7 +252,14 @@ class PlannedAction(BaseModel):
     wait_ms: int = Field(default=300, ge=0, le=15000)
     instruction: str = Field(default="", max_length=320)
     thought: str = Field(default="", max_length=600)
-    source: Literal["llm", "mock", "local_normalizer", "local_popup", "local_recovery"] = "llm"
+    source: Literal[
+        "llm",
+        "mock",
+        "local_normalizer",
+        "local_popup",
+        "local_recovery",
+        "local_skill",
+    ] = "llm"
     confidence: float = Field(default=0.9, ge=0.0, le=1.0)
     safety_approval_token: str | None = Field(default=None, exclude=True)
 
@@ -292,10 +299,11 @@ class ExecutionResult(BaseModel):
 
 
 class HighlightPayload(BaseModel):
-    """AR overlay highlight payload forwarded to Electron Window 2."""
+    """AR overlay highlight & Ghost Cursor telemetry payload forwarded to Electron Window 2."""
 
     visible: bool = False
     rect: Rect | None = None
+    prev_rect: Rect | None = None
     label: str = ""
     instruction: str = ""
     step_index: int = 0
@@ -303,6 +311,9 @@ class HighlightPayload(BaseModel):
     variant: Literal["active", "guide", "safety", "verified", "error"] = "active"
     target_ref: str | None = None
     action: ActionType | None = None
+    action_badge: str = ""
+    action_seq: int = 0
+    is_skill_replay: bool = False
     window_title: str = ""
 
 
@@ -313,7 +324,7 @@ class StepTraceEntry(BaseModel):
     phase: AgentPhase
     title: str
     detail: str = ""
-    source: Literal["system", "local", "llm", "mock", "safety", "user"] = "system"
+    source: Literal["system", "local", "llm", "mock", "safety", "user", "skill"] = "system"
     tokens_used: int = 0
     tokens_saved_estimate: int = 0
     verified: bool | None = None
@@ -389,6 +400,22 @@ class EmergencyStopMessage(BaseModel):
     reason: str = Field(default="user_hotkey_esc", max_length=120)
 
 
+class ReplanTaskMessage(BaseModel):
+    """Mid-flight voice or text interrupt that steers an active session without restarting."""
+
+    type: Literal["replan_task"]
+    instruction: str = Field(min_length=1, max_length=2000)
+    source: Literal["voice", "text"] = "voice"
+
+    @field_validator("instruction")
+    @classmethod
+    def _strip_instruction(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Replan instruction must not be empty.")
+        return cleaned
+
+
 class UpdateConfigMessage(BaseModel):
     type: Literal["update_config"]
     provider: ProviderName | None = None
@@ -418,6 +445,7 @@ HudInboundMessage = Annotated[
     | SafetyResponseMessage
     | CopilotAdvanceMessage
     | EmergencyStopMessage
+    | ReplanTaskMessage
     | UpdateConfigMessage
     | PingMessage
     | RequestStateMessage,
@@ -435,6 +463,8 @@ class StateEventMessage(BaseModel):
     step: int = 0
     max_steps: int = 15
     status_text: str = "Ready"
+    skill_slug: str | None = None
+    replan_count: int = 0
     highlight: HighlightPayload = Field(default_factory=HighlightPayload)
     safety_prompt: SafetyPromptPayload | None = None
     metrics: RuntimeMetrics = Field(default_factory=RuntimeMetrics)

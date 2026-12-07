@@ -39,7 +39,7 @@
   <!-- Main Title & Subtitle -->
   <g transform="translate(236, 100)">
     <text x="0" y="0" font-family="ui-monospace, 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace" font-size="11.5" letter-spacing="3.2" fill="#38BDF8" font-weight="600">
-      PRECISION INSTRUMENT // WINDOWS 11 LOCAL RUNTIME
+      PRECISION INSTRUMENT // WINDOWS 11 LOCAL RUNTIME · v2.0.0
     </text>
     <text x="0" y="60" font-family="'Inter', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.5" fill="#EDF1F7">
       GhostOS

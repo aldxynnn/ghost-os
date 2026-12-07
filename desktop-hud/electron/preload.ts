@@ -1,11 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+export type ThemeId = 'obsidian' | 'carbon' | 'alabaster';
+
 export type HudLayoutMode =
   | 'onboarding'
   | 'command'
   | 'command_settings'
+  | 'command_skills'
+  | 'command_history'
   | 'pill'
   | 'pill_trace'
+  | 'pill_interrupt'
   | 'pill_safety';
 
 export interface RuntimeEndpoints {
@@ -20,10 +25,14 @@ export interface GhostPreloadAPI {
   setAgentActive: (active: boolean) => void;
   hideHud: () => void;
   updateHighlight: (payload: unknown) => void;
+  setTheme: (theme: ThemeId) => void;
+  getTheme: () => Promise<ThemeId>;
   quitApp: () => void;
   getBackendConfig: () => Promise<RuntimeEndpoints>;
   onEmergencyStop: (callback: (reason: string) => void) => () => void;
   onFocusInput: (callback: () => void) => () => void;
+  onVoiceToggle: (callback: () => void) => () => void;
+  onThemeChanged: (callback: (theme: ThemeId) => void) => () => void;
   onOverlayRender: (callback: (payload: unknown) => void) => () => void;
   platform: NodeJS.Platform;
 }
@@ -40,6 +49,12 @@ const api: GhostPreloadAPI = {
   },
   updateHighlight(payload) {
     ipcRenderer.send('ghost:update-highlight', payload);
+  },
+  setTheme(theme) {
+    ipcRenderer.send('ghost:set-theme', theme);
+  },
+  getTheme() {
+    return ipcRenderer.invoke('ghost:get-theme') as Promise<ThemeId>;
   },
   quitApp() {
     ipcRenderer.send('ghost:quit');
@@ -58,6 +73,20 @@ const api: GhostPreloadAPI = {
     const listener = () => callback();
     ipcRenderer.on('ghost:focus-input', listener);
     return () => ipcRenderer.removeListener('ghost:focus-input', listener);
+  },
+  onVoiceToggle(callback) {
+    const listener = () => callback();
+    ipcRenderer.on('ghost:voice-toggle', listener);
+    return () => ipcRenderer.removeListener('ghost:voice-toggle', listener);
+  },
+  onThemeChanged(callback) {
+    const listener = (_event: Electron.IpcRendererEvent, theme: ThemeId) => {
+      if (theme === 'obsidian' || theme === 'carbon' || theme === 'alabaster') {
+        callback(theme);
+      }
+    };
+    ipcRenderer.on('ghost:theme-changed', listener);
+    return () => ipcRenderer.removeListener('ghost:theme-changed', listener);
   },
   onOverlayRender(callback) {
     const listener = (_event: Electron.IpcRendererEvent, payload: unknown) => {

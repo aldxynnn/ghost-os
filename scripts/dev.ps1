@@ -49,7 +49,7 @@ if ($DryRun) {
 Write-Host ""
 Write-Host "  GHOST OS // Precision Instrument Launcher" -ForegroundColor Cyan
 Write-Host "  Backend : http://127.0.0.1:$Port (local-only loopback)" -ForegroundColor DarkGray
-Write-Host "  Hotkeys : Alt+Space (Command Bar) | Esc (Emergency Kill Switch)" -ForegroundColor DarkGray
+Write-Host "  Hotkeys : Alt+Space (Command Bar) | Alt+V (Voice / Replan) | Esc (Kill Switch)" -ForegroundColor DarkGray
 if ($Provider -ne "") {
     Write-Host "  Provider: $Provider" -ForegroundColor DarkGray
 }

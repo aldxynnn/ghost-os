@@ -1,5 +1,14 @@
 import React from 'react';
-import { CheckCircle2, ShieldAlert, Sparkles, Terminal, XCircle, Zap } from 'lucide-react';
+import {
+  BookmarkCheck,
+  CheckCircle2,
+  Mic,
+  ShieldAlert,
+  Sparkles,
+  Terminal,
+  XCircle,
+  Zap,
+} from 'lucide-react';
 import type { StepTraceEntry } from '@/types/protocol';
 
 interface StepTraceDrawerProps {
@@ -48,8 +57,18 @@ export const StepTraceDrawer: React.FC<StepTraceDrawerProps> = ({
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="font-medium text-ink-primary truncate">{entry.title}</span>
                 {entry.source === 'local' && (
-                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-cyanice-soft text-cyanice border border-cyanice/35">
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-cyanice-soft text-cyanice-text border border-cyanice/35">
                     0-tok
+                  </span>
+                )}
+                {entry.source === 'skill' && (
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-verified-soft text-verified border border-verified/40">
+                    skill
+                  </span>
+                )}
+                {entry.source === 'user' && (
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-crimsonstop-soft text-crimsonstop border border-crimsonstop/40">
+                    user
                   </span>
                 )}
                 {entry.source === 'safety' && (
@@ -72,7 +91,9 @@ export const StepTraceDrawer: React.FC<StepTraceDrawerProps> = ({
 
             <div className="shrink-0 text-right font-mono text-[9.5px] tabular-nums text-ink-muted pl-1">
               {entry.tokens_saved_estimate > 0 ? (
-                <span className="text-cyanice font-medium">-{entry.tokens_saved_estimate}t</span>
+                <span className="text-cyanice-text font-medium">
+                  -{entry.tokens_saved_estimate}t
+                </span>
               ) : entry.tokens_used > 0 ? (
                 <span>{entry.tokens_used}t</span>
               ) : entry.duration_ms > 0 ? (
@@ -96,8 +117,14 @@ function renderIcon(entry: StepTraceEntry): React.ReactNode {
   if (entry.verified === false || entry.phase === 'ERROR') {
     return <XCircle className="w-3.5 h-3.5 text-crimsonstop" strokeWidth={2} />;
   }
+  if (entry.source === 'skill') {
+    return <BookmarkCheck className="w-3.5 h-3.5 text-verified" strokeWidth={2} />;
+  }
+  if (entry.source === 'user') {
+    return <Mic className="w-3.5 h-3.5 text-crimsonstop" strokeWidth={2} />;
+  }
   if (entry.source === 'local') {
-    return <Zap className="w-3.5 h-3.5 text-cyanice" strokeWidth={2} />;
+    return <Zap className="w-3.5 h-3.5 text-cyanice-text" strokeWidth={2} />;
   }
   if (entry.source === 'llm' || entry.source === 'mock') {
     return <Sparkles className="w-3.5 h-3.5 text-ink-secondary" strokeWidth={1.8} />;

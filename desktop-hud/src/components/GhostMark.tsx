@@ -3,12 +3,14 @@ import React from 'react';
 interface GhostMarkProps {
   className?: string;
   accent?: string;
+  dotAccent?: string;
 }
 
-/** Precision optical corner-bracket emblem representing GhostOS targeting reticle. */
+/** Precision optical corner-bracket emblem synced to active theme CSS variables. */
 export const GhostMark: React.FC<GhostMarkProps> = ({
   className = 'w-5 h-5',
-  accent = '#38BDF8',
+  accent = 'rgb(var(--g-accent))',
+  dotAccent = 'rgb(var(--g-accent-secondary))',
 }) => (
   <svg
     viewBox="0 0 24 24"
@@ -23,8 +25,8 @@ export const GhostMark: React.FC<GhostMarkProps> = ({
       width="21.5"
       height="21.5"
       rx="5.25"
-      fill="#11151E"
-      stroke="#2D364B"
+      fill="rgb(var(--g-900))"
+      stroke="rgb(var(--g-700))"
       strokeWidth="1.2"
     />
     <path
@@ -39,6 +41,6 @@ export const GhostMark: React.FC<GhostMarkProps> = ({
       strokeWidth="1"
       strokeOpacity="0.5"
     />
-    <rect x="10.5" y="10.5" width="3" height="3" rx="0.5" fill={accent} />
+    <rect x="10.5" y="10.5" width="3" height="3" rx="0.5" fill={dotAccent} />
   </svg>
 );

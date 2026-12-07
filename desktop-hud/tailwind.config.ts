@@ -6,39 +6,45 @@ const config: Config = {
     extend: {
       colors: {
         obsidian: {
-          950: '#0B0D11',
-          925: '#0F131A',
-          900: '#141821',
-          850: '#1A202C',
-          800: '#202736',
-          700: '#272E40',
-          600: '#353F57',
+          950: 'rgb(var(--g-950) / <alpha-value>)',
+          925: 'rgb(var(--g-925) / <alpha-value>)',
+          900: 'rgb(var(--g-900) / <alpha-value>)',
+          850: 'rgb(var(--g-850) / <alpha-value>)',
+          800: 'rgb(var(--g-800) / <alpha-value>)',
+          700: 'rgb(var(--g-700) / <alpha-value>)',
+          600: 'rgb(var(--g-600) / <alpha-value>)',
         },
         ink: {
-          primary: '#F1F5F9',
-          secondary: '#9CA8BC',
-          muted: '#647188',
+          primary: 'rgb(var(--g-ink-primary) / <alpha-value>)',
+          secondary: 'rgb(var(--g-ink-secondary) / <alpha-value>)',
+          muted: 'rgb(var(--g-ink-muted) / <alpha-value>)',
+          onaccent: 'rgb(var(--g-on-accent) / <alpha-value>)',
         },
         cyanice: {
-          DEFAULT: '#38BDF8',
-          bright: '#7DD3FC',
-          soft: 'rgba(56, 189, 248, 0.11)',
-          line: 'rgba(56, 189, 248, 0.48)',
+          DEFAULT: 'rgb(var(--g-accent) / <alpha-value>)',
+          bright: 'rgb(var(--g-accent-bright) / <alpha-value>)',
+          text: 'rgb(var(--g-accent-text) / <alpha-value>)',
+          soft: 'var(--g-accent-soft)',
+          line: 'var(--g-accent-line)',
+        },
+        secondaryaccent: {
+          DEFAULT: 'rgb(var(--g-accent-secondary) / <alpha-value>)',
         },
         amberwarn: {
-          DEFAULT: '#F59E0B',
-          soft: 'rgba(245, 158, 11, 0.12)',
-          line: 'rgba(245, 158, 11, 0.52)',
+          DEFAULT: 'rgb(var(--g-amber) / <alpha-value>)',
+          solid: 'rgb(var(--g-amber-solid) / <alpha-value>)',
+          soft: 'var(--g-amber-soft)',
+          line: 'var(--g-amber-line)',
         },
         crimsonstop: {
-          DEFAULT: '#EF4444',
-          soft: 'rgba(239, 68, 68, 0.13)',
-          line: 'rgba(239, 68, 68, 0.58)',
+          DEFAULT: 'rgb(var(--g-crimson) / <alpha-value>)',
+          soft: 'var(--g-crimson-soft)',
+          line: 'var(--g-crimson-line)',
         },
         verified: {
-          DEFAULT: '#10B981',
-          soft: 'rgba(16, 185, 129, 0.12)',
-          line: 'rgba(16, 185, 129, 0.42)',
+          DEFAULT: 'rgb(var(--g-verified) / <alpha-value>)',
+          soft: 'var(--g-verified-soft)',
+          line: 'var(--g-verified-line)',
         },
       },
       fontFamily: {
@@ -62,12 +68,9 @@ const config: Config = {
         ],
       },
       boxShadow: {
-        instrument:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 0 0 1px #272E40, 0 24px 60px -14px rgba(0, 0, 0, 0.88)',
-        pill:
-          'inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 0 0 1px #272E40, 0 16px 40px -10px rgba(0, 0, 0, 0.9)',
-        safety:
-          'inset 0 1px 0 rgba(245, 158, 11, 0.22), 0 0 0 1px rgba(245, 158, 11, 0.55), 0 24px 56px -12px rgba(0, 0, 0, 0.92)',
+        instrument: 'var(--g-shadow-shell)',
+        pill: 'var(--g-shadow-pill)',
+        safety: 'var(--g-shadow-safety)',
       },
       keyframes: {
         'panel-in': {
@@ -75,8 +78,8 @@ const config: Config = {
           '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
         },
         'pill-morph': {
-          '0%': { opacity: '0', transform: 'translateY(-10px) scaleX(1.04) scaleY(0.94)' },
-          '100%': { opacity: '1', transform: 'translateY(0) scaleX(1) scaleY(1)' },
+          '0%': { opacity: '0', transform: 'translateY(-10px) scale(0.975)' },
+          '100%': { opacity: '1', transform: 'translateY(0) scale(1)' },
         },
         'card-reveal': {
           '0%': { opacity: '0', transform: 'translateY(-8px)' },
@@ -99,6 +102,20 @@ const config: Config = {
           '0%': { transform: 'translateX(-110%)' },
           '100%': { transform: 'translateX(360%)' },
         },
+        'ghost-ripple': {
+          '0%': { opacity: '0.92', transform: 'translate(-50%, -50%) scale(0.35)' },
+          '70%': { opacity: '0.32', transform: 'translate(-50%, -50%) scale(1.65)' },
+          '100%': { opacity: '0', transform: 'translate(-50%, -50%) scale(2.15)' },
+        },
+        'vector-draw': {
+          '0%': { strokeDashoffset: '420' },
+          '100%': { strokeDashoffset: '0' },
+        },
+        'cursor-lock': {
+          '0%': { opacity: '0', transform: 'translate(-12px, -12px) scale(1.18)' },
+          '65%': { opacity: '1', transform: 'translate(1px, 1px) scale(0.95)' },
+          '100%': { opacity: '1', transform: 'translate(0, 0) scale(1)' },
+        },
       },
       animation: {
         'panel-in': 'panel-in 190ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
@@ -108,6 +125,10 @@ const config: Config = {
         'bracket-pulse': 'bracket-pulse 2.1s ease-in-out infinite',
         'pulse-subtle': 'pulse-subtle 1.5s ease-in-out infinite',
         'scan-line': 'scan-line 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite',
+        'ghost-ripple': 'ghost-ripple 1.25s cubic-bezier(0.16, 1, 0.3, 1) infinite',
+        'ghost-ripple-slow': 'ghost-ripple 1.25s cubic-bezier(0.16, 1, 0.3, 1) 420ms infinite',
+        'vector-draw': 'vector-draw 380ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
+        'cursor-lock': 'cursor-lock 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards',
       },
     },
   },

@@ -17,7 +17,7 @@ export const SafetyGateCard: React.FC<SafetyGateCardProps> = ({ prompt, onDecisi
       className="hud-no-drag mt-2 rounded-[10px] bg-obsidian-950/[0.985] border border-amberwarn/65 shadow-safety overflow-hidden animate-card-reveal max-h-[calc(100vh-76px)] flex flex-col"
     >
       {/* Top amber hairline bar */}
-      <div className="h-[2px] w-full bg-amberwarn shrink-0" />
+      <div className="h-[2px] w-full bg-amberwarn-solid shrink-0" />
 
       <div className="stealth-scroll overflow-y-auto px-4 py-3.5">
         <div className="flex items-start justify-between gap-3">
@@ -115,7 +115,7 @@ export const SafetyGateCard: React.FC<SafetyGateCardProps> = ({ prompt, onDecisi
           <button
             type="button"
             onClick={() => onDecision(prompt.confirmation_id, 'approve')}
-            className="inline-flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[11.5px] font-semibold bg-amberwarn text-obsidian-950 hover:bg-amber-400 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amberwarn"
+            className="inline-flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[11.5px] font-semibold bg-amberwarn-solid text-[#0B0D11] hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amberwarn"
           >
             <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2.3} />
             Izinkan

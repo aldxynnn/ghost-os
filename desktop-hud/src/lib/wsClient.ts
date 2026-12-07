@@ -1,7 +1,14 @@
 import type {
+  ActionType,
   ClientWsMessage,
+  OllamaConnectionTestResponse,
   OllamaDiscoveryResponse,
+  RecordingStatus,
   ServerWsMessage,
+  SessionRecord,
+  SessionSummary,
+  SkillDefinition,
+  SkillsListResponse,
 } from '@/types/protocol';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
@@ -139,7 +146,7 @@ export async function fetchOllamaModels(
     if (!res.ok) {
       return {
         available: false,
-        root_url: baseUrl || 'http://localhost:11434',
+        root_url: baseUrl || 'http://127.0.0.1:11434',
         models: [],
         chat_models: [],
         recommended: null,
@@ -150,12 +157,244 @@ export async function fetchOllamaModels(
   } catch {
     return {
       available: false,
-      root_url: baseUrl || 'http://localhost:11434',
+      root_url: baseUrl || 'http://127.0.0.1:11434',
       models: [],
       chat_models: [],
       recommended: null,
       error: 'Gagal menghubungi backend lokal untuk deteksi Ollama.',
     };
+  }
+}
+
+export async function testOllamaConnection(
+  apiUrl: string,
+  baseUrl?: string,
+  model?: string
+): Promise<OllamaConnectionTestResponse> {
+  const endpoint = `${apiUrl.replace(/\/$/, '')}/api/ollama/test`;
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({
+        base_url: baseUrl?.trim() || undefined,
+        model: model?.trim() || undefined,
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        diagnostic_code: 'http_error',
+        title: `Backend HTTP ${res.status}`,
+        detail: `Tidak dapat menguji koneksi Ollama melalui runtime lokal (${res.status}).`,
+        hint: 'Pastikan ghost-os backend berjalan di 127.0.0.1:8765.',
+        root_url: baseUrl || 'http://127.0.0.1:11434',
+        requested_model: model || null,
+        recommended: null,
+        available_models: [],
+        latency_ms: null,
+        ipv6_warning: false,
+      };
+    }
+    return (await res.json()) as OllamaConnectionTestResponse;
+  } catch {
+    return {
+      ok: false,
+      diagnostic_code: 'connection_refused',
+      title: 'Backend lokal offline',
+      detail: 'HUD tidak dapat menjangkau FastAPI runtime di 127.0.0.1 untuk test koneksi.',
+      hint: 'Jalankan backend (`scripts/dev.ps1`) lalu coba lagi.',
+      root_url: baseUrl || 'http://127.0.0.1:11434',
+      requested_model: model || null,
+      recommended: null,
+      available_models: [],
+      latency_ms: null,
+      ipv6_warning: false,
+    };
+  }
+}
+
+export async function fetchSkills(apiUrl: string): Promise<SkillsListResponse | null> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/skills`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return (await res.json()) as SkillsListResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchSkillDetail(
+  apiUrl: string,
+  slug: string
+): Promise<SkillDefinition | null> {
+  try {
+    const res = await fetch(
+      `${apiUrl.replace(/\/$/, '')}/api/skills/${encodeURIComponent(slug)}`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { skill?: SkillDefinition };
+    return data.skill ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function startSkillRecording(
+  apiUrl: string,
+  payload: { name: string; description?: string; tags?: string[]; watch_os?: boolean }
+): Promise<{ recording?: RecordingStatus; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/skills/record/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { recording?: RecordingStatus; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { recording: data.recording };
+  } catch {
+    return { error: 'Gagal menghubungi backend lokal.' };
+  }
+}
+
+export async function appendSkillStep(
+  apiUrl: string,
+  payload: {
+    action: ActionType;
+    target_label?: string;
+    text?: string;
+    keys?: string[];
+    app_name?: string;
+    instruction?: string;
+    capture_focused?: boolean;
+  }
+): Promise<{ recording?: RecordingStatus; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/skills/record/step`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { recording?: RecordingStatus; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { recording: data.recording };
+  } catch {
+    return { error: 'Gagal merekam langkah.' };
+  }
+}
+
+export async function undoSkillRecordingStep(apiUrl: string): Promise<RecordingStatus | null> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/skills/record/undo`, {
+      method: 'POST',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { recording?: RecordingStatus };
+    return data.recording ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function stopSkillRecording(
+  apiUrl: string,
+  save: boolean
+): Promise<{ skill?: SkillDefinition | null; recording?: RecordingStatus; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/skills/record/stop`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ save }),
+    });
+    const data = (await res.json()) as {
+      skill?: SkillDefinition | null;
+      recording?: RecordingStatus;
+      detail?: string;
+    };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { skill: data.skill, recording: data.recording };
+  } catch {
+    return { error: 'Gagal menghentikan rekaman.' };
+  }
+}
+
+export async function deleteSkillBySlug(apiUrl: string, slug: string): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `${apiUrl.replace(/\/$/, '')}/api/skills/${encodeURIComponent(slug)}`,
+      { method: 'DELETE' }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function saveSessionAsSkill(
+  apiUrl: string,
+  runId: string,
+  name: string,
+  description?: string
+): Promise<{ skill?: SkillDefinition; error?: string }> {
+  try {
+    const res = await fetch(
+      `${apiUrl.replace(/\/$/, '')}/api/skills/from-session/${encodeURIComponent(runId)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, description: description || '' }),
+      }
+    );
+    const data = (await res.json()) as { skill?: SkillDefinition; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { skill: data.skill };
+  } catch {
+    return { error: 'Gagal menyimpan sesi sebagai skill.' };
+  }
+}
+
+export async function fetchSessions(apiUrl: string): Promise<SessionSummary[]> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/sessions?limit=30`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { sessions?: SessionSummary[] };
+    return data.sessions ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchSessionDetail(
+  apiUrl: string,
+  runId: string
+): Promise<SessionRecord | null> {
+  try {
+    const res = await fetch(
+      `${apiUrl.replace(/\/$/, '')}/api/sessions/${encodeURIComponent(runId)}`,
+      { cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { session?: SessionRecord };
+    return data.session ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteSessionById(apiUrl: string, runId: string): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `${apiUrl.replace(/\/$/, '')}/api/sessions/${encodeURIComponent(runId)}`,
+      { method: 'DELETE' }
+    );
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 

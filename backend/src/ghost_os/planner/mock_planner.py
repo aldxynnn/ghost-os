@@ -18,7 +18,7 @@ DEMO_SCENARIOS: list[dict[str, str]] = [
     {
         "id": "notepad_draft",
         "title": "Draft Release Notes",
-        "prompt": "Open Notepad, dismiss pop-up, write GhostOS v1.0 release notes, and save draft",
+        "prompt": "Open Notepad, dismiss pop-up, write GhostOS v2.0 release notes, and save draft",
         "mode": "AUTO_ACT",
         "tag": "Zero-Token + Auto",
     },
@@ -155,7 +155,7 @@ class MockPlanner:
         saved_done = any("save draft" in h.lower() for h in request.history)
 
         if editor is not None and not typed_done and not editor.val.strip():
-            sample_text = "GhostOS v1.0 — Autonomous Windows Operator & Visual Co-Pilot ready."
+            sample_text = "GhostOS v2.0 — Autonomous Windows Operator & Visual Co-Pilot ready."
             return PlannedAction(
                 action=ActionType.TYPE,
                 target_ref=editor.ref,

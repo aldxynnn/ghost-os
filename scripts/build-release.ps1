@@ -4,12 +4,12 @@
       1. PyInstaller backend sidecar (`backend/dist/ghost-os-backend/ghost-os-backend.exe`)
       2. Sidecar `--self-check` smoke verification
       3. Electron HUD TypeScript typecheck + Vite/Electron production build
-      4. electron-builder Windows portable (`GhostOS-1.0.0-win-x64.exe`) + NSIS installer
+      4. electron-builder Windows portable (`GhostOS-2.0.0-win-x64.exe`) + NSIS installer
       5. SHA-256 checksums (`desktop-hud/release/SHA256SUMS.txt`)
 .PARAMETER SkipBackend
     Skip rebuilding PyInstaller sidecar if `backend/dist/ghost-os-backend/ghost-os-backend.exe` already exists.
 .PARAMETER PortableOnly
-    Build only the single-file portable executable (`GhostOS-1.0.0-win-x64.exe`).
+    Build only the single-file portable executable (`GhostOS-2.0.0-win-x64.exe`).
 .EXAMPLE
     .\scripts\build-release.ps1
 #>
@@ -80,7 +80,9 @@ try {
 
 Write-Host ""
 Write-Host "  Artifacts generated in desktop-hud\release\:" -ForegroundColor Cyan
-$exes = Get-ChildItem -Path $ReleaseDir -Filter "GhostOS-*.exe" -ErrorAction SilentlyContinue
+$hudPkg = Get-Content (Join-Path $HudDir "package.json") -Raw | ConvertFrom-Json
+$pkgVer = $hudPkg.version
+$exes = Get-ChildItem -Path $ReleaseDir -Filter "GhostOS-$pkgVer-*.exe" -ErrorAction SilentlyContinue | Sort-Object Name
 $hashLines = @()
 foreach ($file in $exes) {
     $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -24,7 +24,7 @@ export const ModeSwitch: React.FC<ModeSwitchProps> = ({ mode, onChange, disabled
         className={[
           'inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium tracking-[0.01em] whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyanice/70',
           mode === 'AUTO_ACT'
-            ? 'bg-obsidian-950 text-cyanice border border-cyanice/45 shadow-[inset_0_1px_0_rgba(56,189,248,0.16)]'
+            ? 'bg-obsidian-950 text-cyanice-text border border-cyanice/55 shadow-[inset_0_1px_0_var(--g-accent-soft)]'
             : 'text-ink-secondary border border-transparent hover:text-ink-primary',
           disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
         ].join(' ')}
@@ -42,7 +42,7 @@ export const ModeSwitch: React.FC<ModeSwitchProps> = ({ mode, onChange, disabled
         className={[
           'inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-[11px] font-medium tracking-[0.01em] whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyanice/70',
           mode === 'COPILOT_AR'
-            ? 'bg-obsidian-950 text-cyanice border border-cyanice/45 shadow-[inset_0_1px_0_rgba(56,189,248,0.16)]'
+            ? 'bg-obsidian-950 text-cyanice-text border border-cyanice/55 shadow-[inset_0_1px_0_var(--g-accent-soft)]'
             : 'text-ink-secondary border border-transparent hover:text-ink-primary',
           disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
         ].join(' ')}

@@ -7,7 +7,7 @@ import contextlib
 import hmac
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
@@ -30,6 +30,7 @@ from ghost_os.config import (
     validate_loopback_host,
 )
 from ghost_os.executor.action_executor import ActionExecutor
+from ghost_os.history import SessionHistoryStore, SessionRecord
 from ghost_os.logging_utils import register_runtime_secret
 from ghost_os.observer.compact_serializer import CompactSerializer
 from ghost_os.observer.uia_observer import ObserverProtocol, create_default_observer
@@ -37,21 +38,38 @@ from ghost_os.orchestrator.agent_orchestrator import AgentOrchestrator
 from ghost_os.planner.base import PlannerProtocol
 from ghost_os.planner.llm_planner import LLMPlanner
 from ghost_os.planner.mock_planner import DEMO_SCENARIOS, MockPlanner
-from ghost_os.planner.ollama_discovery import OllamaDiscovery, discover_ollama_models
+from ghost_os.planner.ollama_discovery import (
+    OllamaConnectionCheck,
+    OllamaDiscovery,
+    discover_ollama_models,
+    test_ollama_connection,
+)
 from ghost_os.safety.safety_guard import SafetyApprovalRegistry, SafetyGuard
 from ghost_os.schemas import (
+    ActionType,
     CopilotAdvanceMessage,
     EmergencyStopMessage,
     ErrorEventMessage,
     HudInboundMessage,
     PingMessage,
     PongEventMessage,
+    Rect,
+    ReplanTaskMessage,
     RequestStateMessage,
     SafetyResponseMessage,
     StartTaskMessage,
     StateEventMessage,
     TraceEventMessage,
     UpdateConfigMessage,
+)
+from ghost_os.skills import (
+    SkillDefinition,
+    SkillRecorder,
+    SkillStep,
+    SkillStorage,
+    UIASelector,
+    parse_skill_command,
+    slugify_skill_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,8 +102,78 @@ class ConfigPatchRequest(BaseModel):
     dry_run: bool | None = None
 
 
+class OllamaTestRequest(BaseModel):
+    """REST payload for probing and diagnosing a local Ollama connection."""
+
+    base_url: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=128)
+
+
+class SkillRecordStartRequest(BaseModel):
+    """Start a Semantic Skill recording session."""
+
+    name: str = Field(min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=64)
+    description: str = Field(default="", max_length=400)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    watch_os: bool = False
+
+
+class SkillRecordStepRequest(BaseModel):
+    """Append a manual or UIA-captured step to the active recording session."""
+
+    action: ActionType = ActionType.CLICK
+    target_label: str = Field(default="", max_length=200)
+    target_ref: str | None = Field(default=None, max_length=16)
+    selector: UIASelector | None = None
+    fallback_rect: Rect | None = None
+    fallback_point: tuple[int, int] | None = None
+    text: str | None = Field(default=None, max_length=4000)
+    keys: list[str] = Field(default_factory=list, max_length=6)
+    scroll_delta: int = Field(default=0, ge=-2400, le=2400)
+    app_name: str | None = Field(default=None, max_length=256)
+    app_args: list[str] = Field(default_factory=list, max_length=16)
+    window_title: str | None = Field(default=None, max_length=256)
+    wait_ms: int = Field(default=250, ge=0, le=15000)
+    instruction: str = Field(default="", max_length=320)
+    capture_focused: bool = False
+
+
+class SkillRecordStopRequest(BaseModel):
+    """Finish recording and optionally save the skill JSON."""
+
+    save: bool = True
+
+
+class SkillUpsertRequest(BaseModel):
+    """Create or replace a Semantic Skill JSON definition."""
+
+    name: str = Field(min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=64)
+    description: str = Field(default="", max_length=400)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    steps: list[SkillStep] = Field(min_length=1, max_length=100)
+    source_prompt: str = Field(default="", max_length=500)
+
+
+class SkillFromSessionRequest(BaseModel):
+    """Convert an archived Time-Travel session into a reusable Semantic Skill."""
+
+    name: str = Field(min_length=1, max_length=120)
+    slug: str | None = Field(default=None, max_length=64)
+    description: str = Field(default="", max_length=400)
+    tags: list[str] = Field(default_factory=list, max_length=12)
+
+
+class ReplanRestRequest(BaseModel):
+    """REST fallback for triggering a mid-flight voice/text replan."""
+
+    instruction: str = Field(min_length=1, max_length=2000)
+    source: Literal["voice", "text"] = "voice"
+
+
 class GhostRuntime:
-    """Owns the active orchestrator, WebSocket hub, DroidPilot bridge, and hot-swappable config."""
+    """Owns the active orchestrator, WebSocket hub, skills, history, and hot-swappable config."""
 
     def __init__(
         self,
@@ -95,6 +183,8 @@ class GhostRuntime:
         planner: PlannerProtocol | None = None,
         executor: ActionExecutor | None = None,
         http_transport: httpx.AsyncBaseTransport | None = None,
+        skill_storage: SkillStorage | None = None,
+        history_store: SessionHistoryStore | None = None,
     ) -> None:
         self.settings = settings or GhostSettings()
         # Re-assert strict loopback bind invariant
@@ -117,6 +207,13 @@ class GhostRuntime:
             max_depth=self.settings.uia_max_depth,
             max_nodes=self.settings.uia_max_nodes,
         )
+        self.skill_storage = skill_storage or SkillStorage(self.settings.skills_dir)
+        self.skill_recorder = SkillRecorder(
+            self.skill_storage,
+            observer_factory=self._build_observer,
+            serializer=self.serializer,
+        )
+        self.history_store = history_store or SessionHistoryStore(self.settings.history_dir)
         self.bridge = DroidPilotBridgeRouter(
             shared_token=(
                 self.settings.bridge_shared_token.get_secret_value()
@@ -164,6 +261,31 @@ class GhostRuntime:
             safety_guard=self.safety_guard,
             on_state=self.broadcast_state,
             on_trace=self.broadcast_trace,
+            on_session_complete=self._on_session_complete,
+            skill_recorder=self.skill_recorder,
+        )
+
+    async def _on_session_complete(self, record: SessionRecord) -> None:
+        self.history_store.save(record)
+        if record.skill_slug:
+            self.skill_storage.record_run(record.skill_slug)
+
+    async def test_ollama(
+        self, base_url: str | None = None, model: str | None = None
+    ) -> OllamaConnectionCheck:
+        """Run a full diagnostic check against a local Ollama daemon."""
+        target = base_url
+        if target is None or not target.strip():
+            target = (
+                self.settings.resolved_base_url
+                if self.settings.provider == "ollama"
+                else DEFAULT_PROVIDER_BASE_URLS["ollama"]
+            )
+        target_model = (model or "").strip() or None
+        if target_model == MOCK_MODEL_ID:
+            target_model = None
+        return await test_ollama_connection(
+            target, model=target_model, transport=self._http_transport
         )
 
     async def broadcast_json(self, payload: dict[str, Any]) -> None:
@@ -328,13 +450,49 @@ class GhostRuntime:
                         ).model_dump(mode="json")
                     )
                     return
+
+                parsed_skill = parse_skill_command(msg.prompt)
+                resolved_skill: SkillDefinition | None = None
+                skill_args = ""
+                if parsed_skill is not None:
+                    slug, skill_args = parsed_skill
+                    resolved_skill = self.skill_storage.get_skill(slug)
+                    if resolved_skill is None:
+                        available = [f"/{s.slug}" for s in self.skill_storage.list_skills()[:6]]
+                        hint = (
+                            f" Tersedia: {', '.join(available)}."
+                            if available
+                            else " Rekam skill baru di panel Skills."
+                        )
+                        await ws.send_json(
+                            ErrorEventMessage(
+                                code="skill_not_found",
+                                message=f"Skill '/{slug}' tidak ditemukan.{hint}",
+                            ).model_dump(mode="json")
+                        )
+                        return
+
                 self._active_task = asyncio.create_task(
                     self.orchestrator.run(
                         msg.prompt,
                         mode=msg.mode,
                         max_steps=msg.max_steps,
+                        skill=resolved_skill,
+                        skill_args=skill_args,
                     )
                 )
+
+            case ReplanTaskMessage():
+                accepted = self.orchestrator.request_replan(
+                    msg.instruction, source=msg.source
+                )
+                if not accepted:
+                    await ws.send_json(
+                        ErrorEventMessage(
+                            code="no_active_run",
+                            message="Tidak ada sesi aktif untuk di-replan. Mulai task dulu.",
+                        ).model_dump(mode="json")
+                    )
 
             case SafetyResponseMessage():
                 accepted = self.orchestrator.submit_safety_decision(
@@ -363,6 +521,7 @@ class GhostRuntime:
                 await self.broadcast_state(self.orchestrator.current_state)
 
     async def shutdown(self) -> None:
+        self.skill_recorder.cancel()
         self.orchestrator.emergency_stop("server_shutdown")
         if self._active_task is not None and not self._active_task.done():
             self._active_task.cancel()
@@ -398,7 +557,7 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
         allow_origins=_ALLOWED_LOCAL_ORIGINS,
         allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
         allow_credentials=False,
-        allow_methods=["GET", "POST", "PATCH"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
         allow_headers=["Content-Type", "X-Ghost-Sidecar-Token"],
     )
 
@@ -444,6 +603,196 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
     ) -> dict[str, Any]:
         discovery = await rt.discover_ollama(base_url=base_url, preferred=preferred)
         return discovery.to_dict()
+
+    @app.post("/api/ollama/test")
+    async def post_ollama_test(body: OllamaTestRequest) -> dict[str, Any]:
+        report = await rt.test_ollama(base_url=body.base_url, model=body.model)
+        return report.to_dict()
+
+    @app.post("/api/replan")
+    async def post_replan(body: ReplanRestRequest) -> dict[str, Any]:
+        cleaned = body.instruction.strip()
+        if not cleaned:
+            raise HTTPException(status_code=422, detail="Instruction must not be empty.")
+        accepted = rt.orchestrator.request_replan(cleaned, source=body.source)
+        if not accepted:
+            raise HTTPException(
+                status_code=409,
+                detail="No active agent session to replan.",
+            )
+        return {
+            "accepted": True,
+            "run_id": rt.orchestrator.current_state.run_id,
+            "instruction": cleaned,
+            "source": body.source,
+        }
+
+    # ── Semantic Skills Recorder & Repository ────────────────────────────────
+    @app.get("/api/skills")
+    async def list_skills() -> dict[str, Any]:
+        return {
+            "skills": [s.model_dump(mode="json") for s in rt.skill_storage.list_skills()],
+            "recording": rt.skill_recorder.status().model_dump(mode="json"),
+            "storage_dir": str(rt.skill_storage.base_dir),
+        }
+
+    @app.get("/api/skills/record/status")
+    async def get_skill_record_status() -> dict[str, Any]:
+        return {"recording": rt.skill_recorder.status().model_dump(mode="json")}
+
+    @app.post("/api/skills/record/start")
+    async def start_skill_recording(body: SkillRecordStartRequest) -> dict[str, Any]:
+        try:
+            status = rt.skill_recorder.start(
+                body.name,
+                slug=body.slug,
+                description=body.description,
+                tags=body.tags,
+                watch_os=body.watch_os,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {"recording": status.model_dump(mode="json")}
+
+    @app.post("/api/skills/record/step")
+    async def record_skill_step(body: SkillRecordStepRequest) -> dict[str, Any]:
+        if not rt.skill_recorder.is_recording:
+            raise HTTPException(status_code=409, detail="No active skill recording session.")
+        try:
+            if body.capture_focused:
+                step = await asyncio.to_thread(
+                    rt.skill_recorder.capture_focused_element,
+                    rt.orchestrator.observer,
+                    action=body.action,
+                    text=body.text,
+                )
+            else:
+                snapshot = await asyncio.to_thread(rt.orchestrator.observer.capture)
+                compact = rt.serializer.serialize(snapshot)
+                step = rt.skill_recorder.record_manual_step(
+                    action=body.action,
+                    target_label=body.target_label,
+                    target_ref=body.target_ref,
+                    selector=body.selector,
+                    fallback_rect=body.fallback_rect,
+                    fallback_point=body.fallback_point,
+                    text=body.text,
+                    keys=body.keys,
+                    scroll_delta=body.scroll_delta,
+                    app_name=body.app_name,
+                    app_args=body.app_args,
+                    window_title=body.window_title,
+                    wait_ms=body.wait_ms,
+                    instruction=body.instruction,
+                    state=compact,
+                )
+        except (RuntimeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "step": step.model_dump(mode="json"),
+            "recording": rt.skill_recorder.status().model_dump(mode="json"),
+        }
+
+    @app.post("/api/skills/record/undo")
+    async def undo_skill_step() -> dict[str, Any]:
+        return {"recording": rt.skill_recorder.undo_last_step().model_dump(mode="json")}
+
+    @app.post("/api/skills/record/stop")
+    async def stop_skill_recording(body: SkillRecordStopRequest) -> dict[str, Any]:
+        try:
+            saved = rt.skill_recorder.stop(save=body.save)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {
+            "saved": saved is not None,
+            "skill": saved.model_dump(mode="json") if saved else None,
+            "recording": rt.skill_recorder.status().model_dump(mode="json"),
+        }
+
+    @app.post("/api/skills/from-session/{run_id}")
+    async def create_skill_from_session(
+        run_id: str, body: SkillFromSessionRequest
+    ) -> dict[str, Any]:
+        record = rt.history_store.get(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"Session '{run_id}' not found.")
+        if not record.recorded_skill_steps:
+            raise HTTPException(
+                status_code=422,
+                detail="Session contains no executable actions to convert into a skill.",
+            )
+        try:
+            saved = rt.skill_recorder.save_from_steps(
+                name=body.name,
+                slug=body.slug,
+                description=body.description or f"Saved from: {record.prompt[:180]}",
+                tags=body.tags or ["session"],
+                steps=record.recorded_skill_steps,
+                source_prompt=record.prompt,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"skill": saved.model_dump(mode="json")}
+
+    @app.post("/api/skills")
+    async def upsert_skill(body: SkillUpsertRequest) -> dict[str, Any]:
+        try:
+            slug = slugify_skill_name(body.slug or body.name)
+            skill = SkillDefinition(
+                slug=slug,
+                name=body.name.strip(),
+                description=body.description.strip(),
+                tags=body.tags,
+                steps=body.steps,
+                source_prompt=body.source_prompt,
+            )
+            saved = rt.skill_storage.save_skill(skill)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"skill": saved.model_dump(mode="json")}
+
+    @app.get("/api/skills/{slug}")
+    async def get_skill_detail(slug: str) -> dict[str, Any]:
+        skill = rt.skill_storage.get_skill(slug)
+        if skill is None:
+            raise HTTPException(status_code=404, detail=f"Skill '{slug}' not found.")
+        return {"skill": skill.model_dump(mode="json")}
+
+    @app.delete("/api/skills/{slug}")
+    async def delete_skill(slug: str) -> dict[str, Any]:
+        deleted = rt.skill_storage.delete_skill(slug)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Skill '{slug}' not found.")
+        return {"deleted": True, "slug": slug.lower()}
+
+    # ── Time-Travel Replay Session History ───────────────────────────────────
+    @app.get("/api/sessions")
+    async def list_sessions(limit: int = Query(default=25, ge=1, le=100)) -> dict[str, Any]:
+        return {
+            "sessions": [s.model_dump(mode="json") for s in rt.history_store.list_summaries(limit)],
+            "storage_dir": str(rt.history_store.base_dir),
+        }
+
+    @app.post("/api/sessions/clear")
+    async def clear_sessions() -> dict[str, Any]:
+        removed = rt.history_store.clear()
+        return {"cleared": removed}
+
+    @app.get("/api/sessions/{run_id}")
+    async def get_session_detail(run_id: str) -> dict[str, Any]:
+        record = rt.history_store.get(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail=f"Session '{run_id}' not found.")
+        return {"session": record.model_dump(mode="json")}
+
+    @app.delete("/api/sessions/{run_id}")
+    async def delete_session(run_id: str) -> dict[str, Any]:
+        deleted = rt.history_store.delete(run_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Session '{run_id}' not found.")
+        return {"deleted": True, "run_id": run_id}
 
     @app.post("/api/internal/shutdown")
     async def internal_shutdown(

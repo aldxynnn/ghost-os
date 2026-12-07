@@ -2,6 +2,8 @@ export type ProviderName = 'mock' | 'ollama' | 'gemini' | 'openai';
 
 export const MOCK_MODEL_ID = 'ghost-mock-v1';
 
+export type ThemeId = 'obsidian' | 'carbon' | 'alabaster';
+
 export type AgentMode = 'AUTO_ACT' | 'COPILOT_AR';
 
 export type AgentPhase =
@@ -37,8 +39,11 @@ export type HudLayoutMode =
   | 'onboarding'
   | 'command'
   | 'command_settings'
+  | 'command_skills'
+  | 'command_history'
   | 'pill'
   | 'pill_trace'
+  | 'pill_interrupt'
   | 'pill_safety';
 
 export interface Rect {
@@ -51,6 +56,7 @@ export interface Rect {
 export interface HighlightPayload {
   visible: boolean;
   rect: Rect | null;
+  prev_rect?: Rect | null;
   label: string;
   instruction: string;
   step_index: number;
@@ -58,8 +64,12 @@ export interface HighlightPayload {
   variant: HighlightVariant;
   target_ref: string | null;
   action: ActionType | null;
+  action_badge?: string;
+  action_seq?: number;
+  is_skill_replay?: boolean;
   window_title: string;
   mode?: AgentMode;
+  theme?: ThemeId;
   viewport?: {
     width: number;
     height: number;
@@ -131,12 +141,170 @@ export interface OllamaDiscoveryResponse {
   error: string | null;
 }
 
+export type OllamaDiagnosticCode =
+  | 'ok'
+  | 'invalid_url'
+  | 'connection_refused'
+  | 'timeout'
+  | 'http_error'
+  | 'invalid_response'
+  | 'no_models_installed'
+  | 'model_not_pulled'
+  | 'model_is_embedding';
+
+export interface OllamaConnectionTestResponse {
+  ok: boolean;
+  diagnostic_code: OllamaDiagnosticCode;
+  title: string;
+  detail: string;
+  hint: string | null;
+  root_url: string;
+  requested_model: string | null;
+  recommended: string | null;
+  available_models: string[];
+  latency_ms: number | null;
+  ipv6_warning: boolean;
+}
+
+// ── Semantic Skills ──────────────────────────────────────────────────────────
+
+export interface UIASelector {
+  role: string;
+  name: string;
+  automation_id: string;
+  window_title: string;
+  process_name: string;
+  in_dialog: boolean;
+}
+
+export interface SkillStep {
+  index: number;
+  action: ActionType;
+  selector: UIASelector | null;
+  fallback_rect: Rect | null;
+  fallback_point: [number, number] | null;
+  target_label: string;
+  text: string | null;
+  keys: string[];
+  scroll_delta: number;
+  app_name: string | null;
+  app_args: string[];
+  window_title: string | null;
+  wait_ms: number;
+  instruction: string;
+  recorded_at: string;
+}
+
+export interface SkillSummary {
+  slug: string;
+  name: string;
+  description: string;
+  step_count: number;
+  tags: string[];
+  run_count: number;
+  updated_at: string;
+  last_run_at: string | null;
+}
+
+export interface SkillDefinition {
+  schema_version: string;
+  slug: string;
+  name: string;
+  description: string;
+  tags: string[];
+  steps: SkillStep[];
+  created_at: string;
+  updated_at: string;
+  run_count: number;
+  last_run_at: string | null;
+  source_prompt: string;
+}
+
+export interface RecordingStatus {
+  recording: boolean;
+  watch_os: boolean;
+  name: string;
+  slug: string;
+  description: string;
+  tags: string[];
+  started_at: string | null;
+  step_count: number;
+  steps: SkillStep[];
+}
+
+export interface SkillsListResponse {
+  skills: SkillSummary[];
+  recording: RecordingStatus;
+  storage_dir: string;
+}
+
+// ── Time-Travel Replay History ───────────────────────────────────────────────
+
+export interface SessionStepSnapshot {
+  index: number;
+  step: number;
+  phase: AgentPhase;
+  title: string;
+  detail: string;
+  source: string;
+  action: ActionType | null;
+  target_label: string;
+  target_rect: Rect | null;
+  prev_rect: Rect | null;
+  window_title: string;
+  tokens_used: number;
+  tokens_saved_estimate: number;
+  verified: boolean | null;
+  duration_ms: number;
+  timestamp: string;
+  thumbnail_data_url: string | null;
+}
+
+export interface SessionSummary {
+  run_id: string;
+  prompt: string;
+  mode: AgentMode;
+  final_phase: AgentPhase;
+  status_text: string;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  steps_executed: number;
+  tokens_used: number;
+  tokens_saved_estimate: number;
+  local_zero_token_actions: number;
+  replan_count: number;
+  skill_slug: string | null;
+  timeline_count: number;
+  has_skill_steps: boolean;
+}
+
+export interface SessionRecord {
+  schema_version: string;
+  run_id: string;
+  prompt: string;
+  mode: AgentMode;
+  final_phase: AgentPhase;
+  status_text: string;
+  started_at: string;
+  ended_at: string;
+  duration_ms: number;
+  steps_executed: number;
+  metrics: RuntimeMetrics;
+  replan_prompts: string[];
+  skill_slug: string | null;
+  timeline: SessionStepSnapshot[];
+  recorded_skill_steps: SkillStep[];
+}
+
+// ── WebSocket Events ─────────────────────────────────────────────────────────
+
 export interface StepTraceEntry {
   step: number;
   phase: AgentPhase;
   title: string;
   detail: string;
-  source: 'system' | 'local' | 'llm' | 'mock' | 'safety' | 'user';
+  source: 'system' | 'local' | 'llm' | 'mock' | 'safety' | 'user' | 'skill';
   tokens_used: number;
   tokens_saved_estimate: number;
   verified: boolean | null;
@@ -154,6 +322,8 @@ export interface StateEventMessage {
   step: number;
   max_steps: number;
   status_text: string;
+  skill_slug?: string | null;
+  replan_count?: number;
   highlight: HighlightPayload;
   safety_prompt: SafetyPromptPayload | null;
   metrics: RuntimeMetrics;
@@ -202,6 +372,7 @@ export interface ConfigUpdatePayload {
 
 export type ClientWsMessage =
   | { type: 'start_task'; prompt: string; mode: AgentMode; max_steps?: number }
+  | { type: 'replan_task'; instruction: string; source?: 'voice' | 'text' }
   | { type: 'safety_response'; confirmation_id: string; decision: 'approve' | 'reject' }
   | { type: 'copilot_advance'; action: 'next' | 'skip' | 'complete' }
   | { type: 'emergency_stop'; reason?: string }
@@ -229,10 +400,14 @@ export interface GhostBridgeAPI {
   setAgentActive: (active: boolean) => void;
   hideHud: () => void;
   updateHighlight: (payload: HighlightPayload) => void;
+  setTheme: (theme: ThemeId) => void;
+  getTheme: () => Promise<ThemeId>;
   quitApp: () => void;
   getBackendConfig: () => Promise<RuntimeEndpoints>;
   onEmergencyStop: (callback: (reason: string) => void) => () => void;
   onFocusInput: (callback: () => void) => () => void;
+  onVoiceToggle: (callback: () => void) => () => void;
+  onThemeChanged: (callback: (theme: ThemeId) => void) => () => void;
   onOverlayRender: (callback: (payload: HighlightPayload) => void) => () => void;
   platform: string;
 }
@@ -242,6 +417,8 @@ declare global {
     ghostAPI?: GhostBridgeAPI;
   }
 }
+
+export const DEFAULT_OLLAMA_BASE_URL = 'http://127.0.0.1:11434/v1';
 
 export const PROVIDER_DEFAULTS: Record<
   ProviderName,
@@ -256,8 +433,8 @@ export const PROVIDER_DEFAULTS: Record<
   },
   ollama: {
     label: 'Ollama Lokal',
-    subtitle: 'Auto-Detect · Gratis',
-    baseUrl: 'http://localhost:11434/v1',
+    subtitle: 'Auto-Detect · IPv4',
+    baseUrl: DEFAULT_OLLAMA_BASE_URL,
     model: 'qwen2.5:7b-instruct',
     requiresKey: false,
   },
@@ -299,11 +476,38 @@ export function formatBytesCompact(bytes: number): string {
   return `${Math.round(mb)} MB`;
 }
 
+export function formatActionBadge(action: ActionType | null | undefined): string {
+  switch (action) {
+    case 'click':
+      return 'CLICK';
+    case 'double_click':
+      return 'DBL-CLICK';
+    case 'right_click':
+      return 'R-CLICK';
+    case 'type':
+      return 'TYPE';
+    case 'hotkey':
+      return 'HOTKEY';
+    case 'scroll':
+      return 'SCROLL';
+    case 'open_app':
+      return 'OPEN APP';
+    case 'focus_window':
+      return 'FOCUS';
+    case 'wait':
+      return 'WAIT';
+    case 'done':
+      return 'DONE';
+    default:
+      return '';
+  }
+}
+
 export const FALLBACK_DEMO_SCENARIOS: DemoScenario[] = [
   {
     id: 'notepad_draft',
     title: 'Draft Release Notes',
-    prompt: 'Open Notepad, dismiss pop-up, write GhostOS v1.0 release notes, and save draft',
+    prompt: 'Open Notepad, dismiss pop-up, write GhostOS v2.0 release notes, and save draft',
     mode: 'AUTO_ACT',
     tag: '0-Token + Auto',
   },
