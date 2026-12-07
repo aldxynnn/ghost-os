@@ -1,0 +1,47 @@
+appId: io.github.aldxynnn.ghostos
+productName: GhostOS
+copyright: Copyright © 2026 Aldi (GhostOS Contributors)
+asar: true
+compression: normal
+
+directories:
+  output: release
+  buildResources: assets
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!node_modules/**/*"
+
+extraResources:
+  - from: ../backend/dist/ghost-os-backend
+    to: backend
+    filter:
+      - "**/*"
+
+win:
+  icon: assets/icon.ico
+  executableName: GhostOS
+  signAndEditExecutable: false
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+
+portable:
+  artifactName: GhostOS-${version}-win-x64.exe
+
+nsis:
+  artifactName: GhostOS-${version}-Setup-x64.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: GhostOS
+  deleteAppDataOnUninstall: false
+  license: ../LICENSE

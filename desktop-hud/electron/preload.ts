@@ -1,6 +1,19 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-export type HudLayoutMode = 'command' | 'command_settings' | 'pill' | 'pill_trace' | 'pill_safety';
+export type HudLayoutMode =
+  | 'onboarding'
+  | 'command'
+  | 'command_settings'
+  | 'pill'
+  | 'pill_trace'
+  | 'pill_safety';
+
+export interface RuntimeEndpoints {
+  wsUrl: string;
+  apiUrl: string;
+  port: number;
+  packaged: boolean;
+}
 
 export interface GhostPreloadAPI {
   setHudLayout: (mode: HudLayoutMode, height?: number) => void;
@@ -8,6 +21,7 @@ export interface GhostPreloadAPI {
   hideHud: () => void;
   updateHighlight: (payload: unknown) => void;
   quitApp: () => void;
+  getBackendConfig: () => Promise<RuntimeEndpoints>;
   onEmergencyStop: (callback: (reason: string) => void) => () => void;
   onFocusInput: (callback: () => void) => () => void;
   onOverlayRender: (callback: (payload: unknown) => void) => () => void;
@@ -29,6 +43,9 @@ const api: GhostPreloadAPI = {
   },
   quitApp() {
     ipcRenderer.send('ghost:quit');
+  },
+  getBackendConfig() {
+    return ipcRenderer.invoke('ghost:get-backend-config') as Promise<RuntimeEndpoints>;
   },
   onEmergencyStop(callback) {
     const listener = (_event: Electron.IpcRendererEvent, reason: string) => {

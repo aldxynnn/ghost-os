@@ -10,6 +10,7 @@ import {
   type Rectangle,
 } from 'electron';
 import path from 'node:path';
+import { SidecarManager } from './sidecar';
 
 interface ScreenRect {
   left: number;
@@ -32,10 +33,17 @@ interface HighlightUpdate {
   mode?: 'AUTO_ACT' | 'COPILOT_AR';
 }
 
-type HudLayoutMode = 'command' | 'command_settings' | 'pill' | 'pill_trace' | 'pill_safety';
+type HudLayoutMode =
+  | 'onboarding'
+  | 'command'
+  | 'command_settings'
+  | 'pill'
+  | 'pill_trace'
+  | 'pill_safety';
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const DIST_DIR = path.join(__dirname, '..', 'dist');
+const sidecar = new SidecarManager();
 
 let hudWindow: BrowserWindow | null = null;
 let overlayWindow: BrowserWindow | null = null;
@@ -45,13 +53,18 @@ let isKillSwitchRegistered = false;
 let currentLayout: HudLayoutMode = 'command';
 let overlayOrigin = { x: 0, y: 0, width: 1920, height: 1080 };
 let isQuitting = false;
+let shutdownComplete = false;
 
-const LAYOUT_DIMENSIONS: Record<HudLayoutMode, { width: number; height: number; anchor: 'center' | 'top' }> = {
-  command: { width: 700, height: 390, anchor: 'center' },
-  command_settings: { width: 700, height: 590, anchor: 'center' },
-  pill: { width: 650, height: 74, anchor: 'top' },
-  pill_trace: { width: 650, height: 356, anchor: 'top' },
-  pill_safety: { width: 650, height: 392, anchor: 'top' },
+const LAYOUT_DIMENSIONS: Record<
+  HudLayoutMode,
+  { width: number; height: number; anchor: 'center' | 'top' }
+> = {
+  onboarding: { width: 700, height: 390, anchor: 'center' },
+  command: { width: 700, height: 396, anchor: 'center' },
+  command_settings: { width: 700, height: 580, anchor: 'center' },
+  pill: { width: 668, height: 70, anchor: 'top' },
+  pill_trace: { width: 668, height: 356, anchor: 'top' },
+  pill_safety: { width: 668, height: 390, anchor: 'top' },
 };
 
 function computeVirtualDesktopBounds(): Rectangle {
@@ -82,24 +95,38 @@ function positionHudWindow(layout: HudLayoutMode, customHeight?: number): void {
   currentLayout = layout;
   const spec = LAYOUT_DIMENSIONS[layout];
   const cursorPoint = screen.getCursorScreenPoint();
-  const display =
-    layout.startsWith('pill')
-      ? screen.getPrimaryDisplay()
-      : screen.getDisplayNearestPoint(cursorPoint);
+  const display = layout.startsWith('pill')
+    ? screen.getPrimaryDisplay()
+    : screen.getDisplayNearestPoint(cursorPoint);
   const work = display.workArea;
 
-  const width = Math.min(spec.width, work.width - 24);
-  const targetHeight = customHeight
-    ? Math.max(64, Math.min(Math.round(customHeight), work.height - 32))
-    : Math.min(spec.height, work.height - 32);
+  // Clamp cleanly for Windows 100%, 125%, and 150% DPI scaling
+  const marginX = 24;
+  const marginY = 20;
+  const width = Math.max(360, Math.min(spec.width, work.width - marginX));
+  const maxAllowedHeight = Math.max(220, work.height - marginY);
+  const desiredHeight = customHeight ? Math.round(customHeight) : spec.height;
+  const targetHeight = Math.max(60, Math.min(desiredHeight, maxAllowedHeight));
 
   const x = Math.round(work.x + (work.width - width) / 2);
-  const y =
-    spec.anchor === 'top'
-      ? Math.round(work.y + 12)
-      : Math.round(work.y + Math.max(36, (work.height - targetHeight) * 0.28));
+  let y: number;
+  if (spec.anchor === 'top') {
+    y = Math.round(work.y + 10);
+  } else {
+    const freeSpace = work.height - targetHeight;
+    const topBias = freeSpace > 120 ? freeSpace * 0.28 : freeSpace * 0.5;
+    y = Math.round(work.y + Math.max(10, Math.min(topBias, freeSpace - 10)));
+  }
 
-  hudWindow.setBounds({ x, y, width, height: targetHeight }, false);
+  const prev = hudWindow.getBounds();
+  if (
+    prev.x !== x ||
+    prev.y !== y ||
+    prev.width !== width ||
+    prev.height !== targetHeight
+  ) {
+    hudWindow.setBounds({ x, y, width, height: targetHeight }, false);
+  }
 }
 
 function mapPhysicalRectToOverlayDip(rect: ScreenRect): ScreenRect {
@@ -165,7 +192,7 @@ function createHudWindow(): BrowserWindow {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
 
   win.once('ready-to-show', () => {
-    positionHudWindow('command');
+    positionHudWindow(currentLayout);
     win.show();
     win.focus();
   });
@@ -234,12 +261,14 @@ function createOverlayWindow(): BrowserWindow {
   return win;
 }
 
-function syncOverlayDisplayBounds(): void {
-  if (!overlayWindow || overlayWindow.isDestroyed()) return;
-  const virtualBounds = computeVirtualDesktopBounds();
-  overlayOrigin = virtualBounds;
-  overlayWindow.setBounds(virtualBounds, false);
-  overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+function syncDisplayBounds(): void {
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    const virtualBounds = computeVirtualDesktopBounds();
+    overlayOrigin = virtualBounds;
+    overlayWindow.setBounds(virtualBounds, false);
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+  }
+  positionHudWindow(currentLayout);
 }
 
 function setEmergencyKillSwitchEnabled(enabled: boolean): void {
@@ -275,7 +304,11 @@ function toggleCommandBar(): void {
   if (hudWindow.isVisible() && hudWindow.isFocused()) {
     hudWindow.hide();
   } else {
-    positionHudWindow(currentLayout.startsWith('command') ? currentLayout : 'command');
+    const nextLayout: HudLayoutMode =
+      currentLayout === 'onboarding' || currentLayout.startsWith('command')
+        ? currentLayout
+        : 'command';
+    positionHudWindow(nextLayout);
     hudWindow.show();
     hudWindow.focus();
     hudWindow.webContents.send('ghost:focus-input');
@@ -283,18 +316,19 @@ function toggleCommandBar(): void {
 }
 
 function buildStealthTrayIcon(): Electron.NativeImage {
-  // Minimal inline 16x16 SVG reticle in Stealth Obsidian + Ice Cyan (#38BDF8)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect x="2" y="2" width="28" height="28" rx="6" fill="#0B0D11" stroke="#252B3B" stroke-width="2"/>
+    <rect x="2" y="2" width="28" height="28" rx="6" fill="#0B0D11" stroke="#2A3246" stroke-width="2"/>
     <path d="M9 13V9h4M19 9h4v4M23 19v4h-4M13 23H9v-4" stroke="#38BDF8" stroke-width="2.4" fill="none" stroke-linecap="square"/>
     <rect x="14" y="14" width="4" height="4" fill="#38BDF8"/>
   </svg>`;
-  return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+  return nativeImage.createFromDataURL(
+    `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
+  );
 }
 
 function setupTray(): void {
   tray = new Tray(buildStealthTrayIcon());
-  tray.setToolTip('GhostOS — Alt+Space to open Command Bar');
+  tray.setToolTip(`GhostOS v${app.getVersion()} — Alt+Space to open Command Bar`);
   const menu = Menu.buildFromTemplate([
     { label: 'Toggle Command Bar (Alt+Space)', click: () => toggleCommandBar() },
     {
@@ -317,6 +351,8 @@ function setupTray(): void {
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.handle('ghost:get-backend-config', () => sidecar.endpoints);
+
   ipcMain.on(
     'ghost:set-hud-layout',
     (_event, payload: { mode: HudLayoutMode; height?: number }) => {
@@ -389,25 +425,38 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
+    registerIpcHandlers();
+    // In production packaged mode, spin up the local-only ghost-os-backend.exe sidecar first
+    await sidecar.start();
+
     hudWindow = createHudWindow();
     overlayWindow = createOverlayWindow();
-    registerIpcHandlers();
     setupTray();
 
     const registered = globalShortcut.register('Alt+Space', () => {
       toggleCommandBar();
     });
     if (!registered) {
-      // Fallback hotkey if OS or another launcher owns Alt+Space
       globalShortcut.register('CommandOrControl+Shift+Space', () => {
         toggleCommandBar();
       });
     }
 
-    screen.on('display-added', syncOverlayDisplayBounds);
-    screen.on('display-removed', syncOverlayDisplayBounds);
-    screen.on('display-metrics-changed', syncOverlayDisplayBounds);
+    screen.on('display-added', syncDisplayBounds);
+    screen.on('display-removed', syncDisplayBounds);
+    screen.on('display-metrics-changed', syncDisplayBounds);
+  });
+
+  app.on('before-quit', (event) => {
+    isQuitting = true;
+    if (shutdownComplete) return;
+    event.preventDefault();
+    globalShortcut.unregisterAll();
+    void sidecar.stop().finally(() => {
+      shutdownComplete = true;
+      app.quit();
+    });
   });
 
   app.on('will-quit', () => {

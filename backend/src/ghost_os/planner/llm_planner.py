@@ -13,6 +13,7 @@ import httpx
 from ghost_os.config import (
     DEFAULT_PROVIDER_BASE_URLS,
     DEFAULT_PROVIDER_MODELS,
+    MOCK_MODEL_ID,
     ProviderName,
 )
 from ghost_os.logging_utils import redact_secrets
@@ -107,7 +108,10 @@ class LLMPlanner:
     ) -> None:
         self.provider: ProviderName = provider
         self.base_url = (base_url or "").strip().rstrip("/") or DEFAULT_PROVIDER_BASE_URLS[provider]
-        self.model = (model or "").strip() or DEFAULT_PROVIDER_MODELS[provider]
+        cleaned_model = (model or "").strip()
+        if provider != "mock" and cleaned_model == MOCK_MODEL_ID:
+            cleaned_model = ""
+        self.model = cleaned_model or DEFAULT_PROVIDER_MODELS[provider]
         self._api_key = (api_key or "").strip() or None
         self.timeout_seconds = timeout_seconds
         self.temperature = temperature

@@ -1,5 +1,7 @@
 export type ProviderName = 'mock' | 'ollama' | 'gemini' | 'openai';
 
+export const MOCK_MODEL_ID = 'ghost-mock-v1';
+
 export type AgentMode = 'AUTO_ACT' | 'COPILOT_AR';
 
 export type AgentPhase =
@@ -31,7 +33,13 @@ export type RiskLevel = 'SAFE' | 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 export type HighlightVariant = 'active' | 'guide' | 'safety' | 'verified' | 'error';
 
-export type HudLayoutMode = 'command' | 'command_settings' | 'pill' | 'pill_trace' | 'pill_safety';
+export type HudLayoutMode =
+  | 'onboarding'
+  | 'command'
+  | 'command_settings'
+  | 'pill'
+  | 'pill_trace'
+  | 'pill_safety';
 
 export interface Rect {
   left: number;
@@ -102,6 +110,25 @@ export interface PublicConfig {
   dry_run: boolean;
   uia_max_depth: number;
   uia_max_nodes: number;
+}
+
+export interface OllamaModelInfo {
+  name: string;
+  size_bytes: number;
+  family: string;
+  parameter_size: string;
+  quantization: string;
+  modified_at: string;
+  is_embedding: boolean;
+}
+
+export interface OllamaDiscoveryResponse {
+  available: boolean;
+  root_url: string;
+  models: OllamaModelInfo[];
+  chat_models: string[];
+  recommended: string | null;
+  error: string | null;
 }
 
 export interface StepTraceEntry {
@@ -190,12 +217,20 @@ export interface DemoScenario {
   tag: string;
 }
 
+export interface RuntimeEndpoints {
+  wsUrl: string;
+  apiUrl: string;
+  port: number;
+  packaged: boolean;
+}
+
 export interface GhostBridgeAPI {
   setHudLayout: (mode: HudLayoutMode, height?: number) => void;
   setAgentActive: (active: boolean) => void;
   hideHud: () => void;
   updateHighlight: (payload: HighlightPayload) => void;
   quitApp: () => void;
+  getBackendConfig: () => Promise<RuntimeEndpoints>;
   onEmergencyStop: (callback: (reason: string) => void) => () => void;
   onFocusInput: (callback: () => void) => () => void;
   onOverlayRender: (callback: (payload: HighlightPayload) => void) => () => void;
@@ -214,21 +249,21 @@ export const PROVIDER_DEFAULTS: Record<
 > = {
   mock: {
     label: 'Mock AI',
-    subtitle: 'Offline · 0 Quota Demo',
+    subtitle: 'Offline · 0 Quota',
     baseUrl: 'local://mock',
-    model: 'ghost-mock-v1',
+    model: MOCK_MODEL_ID,
     requiresKey: false,
   },
   ollama: {
     label: 'Ollama Lokal',
-    subtitle: 'Localhost · Tanpa API Key',
+    subtitle: 'Auto-Detect · Gratis',
     baseUrl: 'http://localhost:11434/v1',
     model: 'qwen2.5:7b-instruct',
     requiresKey: false,
   },
   gemini: {
     label: 'Gemini',
-    subtitle: 'BYOK · OpenAI Compat',
+    subtitle: 'BYOK · Flash 2.5',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     model: 'gemini-2.5-flash',
     requiresKey: true,
@@ -241,6 +276,28 @@ export const PROVIDER_DEFAULTS: Record<
     requiresKey: true,
   },
 };
+
+/** Ensure real providers never display or submit the offline mock model id. */
+export function sanitizeModelForProvider(
+  provider: ProviderName,
+  model?: string | null,
+  fallback?: string | null
+): string {
+  if (provider === 'mock') return MOCK_MODEL_ID;
+  const trimmed = (model ?? '').trim();
+  if (trimmed && trimmed !== MOCK_MODEL_ID) return trimmed;
+  const fb = (fallback ?? '').trim();
+  if (fb && fb !== MOCK_MODEL_ID) return fb;
+  return PROVIDER_DEFAULTS[provider].model;
+}
+
+export function formatBytesCompact(bytes: number): string {
+  if (!bytes || bytes <= 0) return '';
+  const gb = bytes / 1_000_000_000;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  const mb = bytes / 1_000_000;
+  return `${Math.round(mb)} MB`;
+}
 
 export const FALLBACK_DEMO_SCENARIOS: DemoScenario[] = [
   {

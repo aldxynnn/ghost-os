@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CommandBar } from '@/components/CommandBar';
 import { DynamicPill } from '@/components/DynamicPill';
+import { FirstRunSetup } from '@/components/FirstRunSetup';
 import {
   DEFAULT_API_URL,
   DEFAULT_WS_URL,
@@ -9,6 +10,7 @@ import {
 } from '@/lib/wsClient';
 import {
   FALLBACK_DEMO_SCENARIOS,
+  MOCK_MODEL_ID,
   type AgentMode,
   type ConfigUpdatePayload,
   type DemoScenario,
@@ -18,6 +20,24 @@ import {
   type StateEventMessage,
   type StepTraceEntry,
 } from '@/types/protocol';
+
+const SETUP_STORAGE_KEY = 'ghostos:setup_v1_done';
+
+function isFirstRunPending(): boolean {
+  try {
+    return window.localStorage.getItem(SETUP_STORAGE_KEY) !== '1';
+  } catch {
+    return false;
+  }
+}
+
+function markFirstRunComplete(): void {
+  try {
+    window.localStorage.setItem(SETUP_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota / sandbox issues
+  }
+}
 
 const INITIAL_STATE: StateEventMessage = {
   type: 'state_update',
@@ -55,7 +75,7 @@ const INITIAL_STATE: StateEventMessage = {
   },
   config: {
     provider: 'mock',
-    model: 'ghost-mock-v1',
+    model: MOCK_MODEL_ID,
     base_url: 'local://mock',
     max_steps: 15,
     enable_vision_fallback: true,
@@ -68,11 +88,18 @@ const INITIAL_STATE: StateEventMessage = {
 };
 
 export const HudApp: React.FC = () => {
+  const [endpoints, setEndpoints] = useState<{ wsUrl: string; apiUrl: string; port: number }>({
+    wsUrl: DEFAULT_WS_URL,
+    apiUrl: DEFAULT_API_URL,
+    port: 8765,
+  });
+  const [endpointsReady, setEndpointsReady] = useState<boolean>(!window.ghostAPI?.getBackendConfig);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
   const [agentState, setAgentState] = useState<StateEventMessage>(INITIAL_STATE);
   const [config, setConfig] = useState<Partial<PublicConfig>>(INITIAL_STATE.config);
   const [prompt, setPrompt] = useState<string>('');
   const [mode, setMode] = useState<AgentMode>('AUTO_ACT');
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => isFirstRunPending());
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [traceOpen, setTraceOpen] = useState<boolean>(false);
   const [trace, setTrace] = useState<StepTraceEntry[]>([]);
@@ -89,10 +116,36 @@ export const HudApp: React.FC = () => {
     clientRef.current?.send({ type: 'emergency_stop', reason });
   }, []);
 
-  // Connect to local-only WebSocket server (ws://127.0.0.1:8765/ws/hud)
+  // Resolve dynamic backend sidecar port from Electron main process (packaged .exe or dev)
   useEffect(() => {
+    const query = window.ghostAPI?.getBackendConfig;
+    if (!query) {
+      setEndpointsReady(true);
+      return;
+    }
+    let cancelled = false;
+    void query()
+      .then((info) => {
+        if (!cancelled && info?.wsUrl && info?.apiUrl) {
+          setEndpoints({ wsUrl: info.wsUrl, apiUrl: info.apiUrl, port: info.port || 8765 });
+        }
+      })
+      .catch(() => {
+        // Keep default 127.0.0.1:8765
+      })
+      .finally(() => {
+        if (!cancelled) setEndpointsReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Connect to local-only WebSocket server (ws://127.0.0.1:<port>/ws/hud)
+  useEffect(() => {
+    if (!endpointsReady) return;
     const client = new GhostWsClient({
-      url: DEFAULT_WS_URL,
+      url: endpoints.wsUrl,
       onStatusChange: (status) => setConnection(status),
       onMessage: (msg: ServerWsMessage) => {
         if (msg.type === 'state_update') {
@@ -107,6 +160,7 @@ export const HudApp: React.FC = () => {
           }
           if (msg.active) {
             setSettingsOpen(false);
+            setShowOnboarding(false);
           } else if (
             msg.phase === 'COMPLETED' ||
             msg.phase === 'STOPPED' ||
@@ -132,13 +186,13 @@ export const HudApp: React.FC = () => {
       client.dispose();
       clientRef.current = null;
     };
-  }, []);
+  }, [endpointsReady, endpoints.wsUrl]);
 
   // Load quick demo scenarios once backend connects
   useEffect(() => {
     if (connection !== 'connected') return;
     let cancelled = false;
-    void fetch(`${DEFAULT_API_URL}/api/scenarios`)
+    void fetch(`${endpoints.apiUrl}/api/scenarios`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { scenarios?: DemoScenario[] } | null) => {
         if (!cancelled && data?.scenarios && data.scenarios.length > 0) {
@@ -151,7 +205,7 @@ export const HudApp: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [connection]);
+  }, [connection, endpoints.apiUrl]);
 
   // Listen to Electron global hotkeys (Esc kill switch & Alt+Space focus)
   useEffect(() => {
@@ -182,42 +236,39 @@ export const HudApp: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
   }, [agentState.active, sendEmergencyStop]);
 
-  // Dynamically resize & reposition Electron Window 1 between Spotlight Bar & Dynamic Pill
+  // Compute active layout mode & track exact rendered height via ResizeObserver (100/125/150% DPI)
+  const layoutMode: HudLayoutMode = agentState.active
+    ? agentState.phase === 'SAFETY_PAUSE' && agentState.safety_prompt
+      ? 'pill_safety'
+      : traceOpen
+        ? 'pill_trace'
+        : 'pill'
+    : showOnboarding
+      ? 'onboarding'
+      : settingsOpen
+        ? 'command_settings'
+        : 'command';
+
   useEffect(() => {
     const api = window.ghostAPI;
-    if (!api) return;
+    const node = rootRef.current;
+    if (!api || !node) return;
 
-    let layout: HudLayoutMode = 'command';
-    if (agentState.active) {
-      if (agentState.phase === 'SAFETY_PAUSE' && agentState.safety_prompt) {
-        layout = 'pill_safety';
-      } else if (traceOpen) {
-        layout = 'pill_trace';
-      } else {
-        layout = 'pill';
-      }
-    } else if (settingsOpen) {
-      layout = 'command_settings';
-    }
-
-    const measureAndSync = () => {
-      const measured = rootRef.current?.scrollHeight;
-      api.setHudLayout(layout, measured ? measured + 12 : undefined);
+    const syncBounds = () => {
+      const rect = node.getBoundingClientRect();
+      const natural = Math.max(node.scrollHeight, Math.ceil(rect.height));
+      api.setHudLayout(layoutMode, natural > 0 ? natural + 6 : undefined);
     };
 
-    measureAndSync();
-    const timer = window.setTimeout(measureAndSync, 45);
-    return () => window.clearTimeout(timer);
-  }, [
-    agentState.active,
-    agentState.phase,
-    agentState.safety_prompt,
-    settingsOpen,
-    traceOpen,
-    bannerDismissed,
-    errorToast,
-    trace.length,
-  ]);
+    syncBounds();
+    const raf = window.requestAnimationFrame(syncBounds);
+    const observer = new ResizeObserver(syncBounds);
+    observer.observe(node);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
+  }, [layoutMode]);
 
   const handleStartTask = (promptOverride?: string, modeOverride?: AgentMode) => {
     const text = (promptOverride ?? prompt).trim();
@@ -231,7 +282,7 @@ export const HudApp: React.FC = () => {
       mode: selectedMode,
     });
     if (!ok) {
-      setErrorToast('Backend belum terhubung di 127.0.0.1:8765.');
+      setErrorToast(`Backend belum terhubung di 127.0.0.1:${endpoints.port}.`);
     }
   };
 
@@ -239,8 +290,29 @@ export const HudApp: React.FC = () => {
     setErrorToast(null);
     const ok = clientRef.current?.send({ type: 'update_config', ...patch });
     if (!ok) {
-      setErrorToast('Gagal menyimpan konfigurasi: backend offline.');
+      // Fallback to REST PATCH if WS is momentarily reconnecting
+      void fetch(`${endpoints.apiUrl}/api/config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      }).catch(() => {
+        setErrorToast('Gagal menyimpan konfigurasi: backend offline.');
+      });
     }
+  };
+
+  const handleCompleteOnboarding = (patch: ConfigUpdatePayload) => {
+    markFirstRunComplete();
+    setShowOnboarding(false);
+    setSettingsOpen(false);
+    handleSaveConfig(patch);
+    setFocusTrigger((n) => n + 1);
+  };
+
+  const handleSkipOnboarding = () => {
+    markFirstRunComplete();
+    setShowOnboarding(false);
+    setFocusTrigger((n) => n + 1);
   };
 
   const handleSafetyDecision = (confirmationId: string, decision: 'approve' | 'reject') => {
@@ -267,8 +339,17 @@ export const HudApp: React.FC = () => {
           onSafetyDecision={handleSafetyDecision}
           onCopilotAdvance={handleCopilotAdvance}
         />
+      ) : showOnboarding ? (
+        <FirstRunSetup
+          apiUrl={endpoints.apiUrl}
+          backendConnected={connection === 'connected'}
+          onComplete={handleCompleteOnboarding}
+          onSkip={handleSkipOnboarding}
+        />
       ) : (
         <CommandBar
+          apiUrl={endpoints.apiUrl}
+          portLabel={`127.0.0.1:${endpoints.port}`}
           prompt={prompt}
           onPromptChange={setPrompt}
           mode={mode}
@@ -281,6 +362,10 @@ export const HudApp: React.FC = () => {
           scenarios={scenarios}
           settingsOpen={settingsOpen}
           onToggleSettings={() => setSettingsOpen((v) => !v)}
+          onOpenQuickSetup={() => {
+            setSettingsOpen(false);
+            setShowOnboarding(true);
+          }}
           onSaveConfig={handleSaveConfig}
           bannerDismissed={bannerDismissed}
           onDismissBanner={() => setBannerDismissed(true)}

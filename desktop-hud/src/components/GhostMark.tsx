@@ -18,21 +18,27 @@ export const GhostMark: React.FC<GhostMarkProps> = ({
     aria-hidden="true"
   >
     <rect
-      x="1.5"
-      y="1.5"
-      width="21"
-      height="21"
-      rx="5"
-      fill="#141821"
-      stroke="#252B3B"
+      x="1.25"
+      y="1.25"
+      width="21.5"
+      height="21.5"
+      rx="5.25"
+      fill="#11151E"
+      stroke="#2D364B"
       strokeWidth="1.2"
     />
     <path
-      d="M6.5 10V6.5H10M14 6.5H17.5V10M17.5 14V17.5H14M10 17.5H6.5V14"
+      d="M6.25 9.75V6.25H9.75M14.25 6.25H17.75V9.75M17.75 14.25V17.75H14.25M9.75 17.75H6.25V14.25"
       stroke={accent}
-      strokeWidth="1.7"
+      strokeWidth="1.75"
       strokeLinecap="square"
     />
-    <rect x="10.5" y="10.5" width="3" height="3" fill={accent} />
+    <path
+      d="M12 7.75V9.25M12 14.75V16.25M7.75 12H9.25M14.75 12H16.25"
+      stroke={accent}
+      strokeWidth="1"
+      strokeOpacity="0.5"
+    />
+    <rect x="10.5" y="10.5" width="3" height="3" rx="0.5" fill={accent} />
   </svg>
 );

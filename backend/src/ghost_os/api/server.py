@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import logging
+from collections.abc import Callable
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, SecretStr, TypeAdapter, ValidationError
 
@@ -21,6 +24,7 @@ from ghost_os.bridge.droidpilot_bridge import (
 from ghost_os.config import (
     DEFAULT_PROVIDER_BASE_URLS,
     DEFAULT_PROVIDER_MODELS,
+    MOCK_MODEL_ID,
     GhostSettings,
     ProviderName,
     validate_loopback_host,
@@ -33,6 +37,7 @@ from ghost_os.orchestrator.agent_orchestrator import AgentOrchestrator
 from ghost_os.planner.base import PlannerProtocol
 from ghost_os.planner.llm_planner import LLMPlanner
 from ghost_os.planner.mock_planner import DEMO_SCENARIOS, MockPlanner
+from ghost_os.planner.ollama_discovery import OllamaDiscovery, discover_ollama_models
 from ghost_os.safety.safety_guard import SafetyApprovalRegistry, SafetyGuard
 from ghost_os.schemas import (
     CopilotAdvanceMessage,
@@ -89,6 +94,7 @@ class GhostRuntime:
         observer: ObserverProtocol | None = None,
         planner: PlannerProtocol | None = None,
         executor: ActionExecutor | None = None,
+        http_transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.settings = settings or GhostSettings()
         # Re-assert strict loopback bind invariant
@@ -101,6 +107,9 @@ class GhostRuntime:
         self._custom_observer = observer
         self._custom_planner = planner
         self._custom_executor = executor
+        self._http_transport = http_transport
+        self.request_shutdown: Callable[[], None] | None = None
+        self.last_ollama_discovery: OllamaDiscovery | None = None
 
         self.approvals = SafetyApprovalRegistry()
         self.safety_guard = SafetyGuard(approval_registry=self.approvals)
@@ -181,7 +190,50 @@ class GhostRuntime:
     def unregister_hud(self, ws: WebSocket) -> None:
         self._hud_clients.discard(ws)
 
-    def apply_config_update(
+    async def discover_ollama(
+        self, base_url: str | None = None, preferred: str | None = None
+    ) -> OllamaDiscovery:
+        """Probe the local Ollama daemon (`/api/tags`) and cache the latest result."""
+        target = base_url
+        if target is None:
+            target = (
+                self.settings.resolved_base_url
+                if self.settings.provider == "ollama"
+                else DEFAULT_PROVIDER_BASE_URLS["ollama"]
+            )
+        discovery = await discover_ollama_models(
+            target, preferred=preferred, transport=self._http_transport
+        )
+        self.last_ollama_discovery = discovery
+        return discovery
+
+    async def reconcile_ollama_model(self) -> OllamaDiscovery | None:
+        """Ensure the Ollama provider always targets an installed local model.
+
+        Keeps an explicitly selected model when it is installed; otherwise auto-selects the
+        best local chat model. The offline mock model id is never used for Ollama.
+        """
+        if self.settings.provider != "ollama":
+            return None
+        current = self.settings.model.strip()
+        if current == MOCK_MODEL_ID:
+            current = ""
+        discovery = await self.discover_ollama(preferred=current or None)
+        if discovery.available and discovery.recommended:
+            if not current or not discovery.has_model(current):
+                self.settings.model = discovery.recommended
+        elif not current:
+            self.settings.model = DEFAULT_PROVIDER_MODELS["ollama"]
+        else:
+            self.settings.model = current
+        return discovery
+
+    def _rebuild_if_idle(self) -> None:
+        if not self.orchestrator.is_active:
+            self._custom_planner = None
+            self.orchestrator = self._build_orchestrator()
+
+    async def apply_config_update(
         self, patch: ConfigPatchRequest | UpdateConfigMessage
     ) -> dict[str, Any]:
         """Update settings safely without exposing or logging API keys."""
@@ -190,12 +242,17 @@ class GhostRuntime:
             if patch.base_url is None:
                 self.settings.base_url = DEFAULT_PROVIDER_BASE_URLS[patch.provider]
             if patch.model is None:
-                self.settings.model = DEFAULT_PROVIDER_MODELS[patch.provider]
+                self.settings.model = ""
 
         if patch.base_url is not None:
             self.settings.base_url = patch.base_url.strip()
         if patch.model is not None and patch.model.strip():
-            self.settings.model = patch.model.strip()
+            candidate = patch.model.strip()
+            # Never let the offline mock model id leak into a real provider
+            if self.settings.provider == "mock" or candidate != MOCK_MODEL_ID:
+                self.settings.model = candidate
+            else:
+                self.settings.model = ""
 
         if patch.clear_api_key:
             self.settings.api_key = None
@@ -217,9 +274,10 @@ class GhostRuntime:
         if patch.dry_run is not None:
             self.settings.dry_run = patch.dry_run
 
-        if not self.orchestrator.is_active:
-            self._custom_planner = None
-            self.orchestrator = self._build_orchestrator()
+        if self.settings.provider == "ollama":
+            await self.reconcile_ollama_model()
+
+        self._rebuild_if_idle()
 
         logger.info(
             "Updated runtime config (provider=%s, model=%s, has_api_key=%s, dry_run=%s)",
@@ -258,7 +316,7 @@ class GhostRuntime:
                         ).model_dump(mode="json")
                     )
                     return
-                self.apply_config_update(msg)
+                await self.apply_config_update(msg)
                 await self.broadcast_state(self.orchestrator.current_state)
 
             case StartTaskMessage():
@@ -318,6 +376,12 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if rt.settings.provider == "ollama":
+            try:
+                await rt.reconcile_ollama_model()
+                rt._rebuild_if_idle()
+            except Exception as exc:  # pragma: no cover - defensive startup guard
+                logger.warning("Ollama auto-detect at startup failed: %s", exc)
         yield
         await rt.shutdown()
 
@@ -332,9 +396,10 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=_ALLOWED_LOCAL_ORIGINS,
+        allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
         allow_credentials=False,
         allow_methods=["GET", "POST", "PATCH"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "X-Ghost-Sidecar-Token"],
     )
 
     @app.get("/health")
@@ -368,9 +433,33 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
                 status_code=409,
                 detail="Cannot modify configuration while an agent task is running.",
             )
-        summary = rt.apply_config_update(body)
+        summary = await rt.apply_config_update(body)
         await rt.broadcast_state(rt.orchestrator.current_state)
         return {"config": summary}
+
+    @app.get("/api/ollama/models")
+    async def get_ollama_models(
+        base_url: str | None = Query(default=None, max_length=512),
+        preferred: str | None = Query(default=None, max_length=128),
+    ) -> dict[str, Any]:
+        discovery = await rt.discover_ollama(base_url=base_url, preferred=preferred)
+        return discovery.to_dict()
+
+    @app.post("/api/internal/shutdown")
+    async def internal_shutdown(
+        x_ghost_sidecar_token: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        expected = (
+            rt.settings.sidecar_token.get_secret_value() if rt.settings.sidecar_token else None
+        )
+        if not expected:
+            raise HTTPException(status_code=404, detail="Not found")
+        if not x_ghost_sidecar_token or not hmac.compare_digest(x_ghost_sidecar_token, expected):
+            raise HTTPException(status_code=403, detail="Invalid sidecar token")
+        rt.orchestrator.emergency_stop("sidecar_shutdown")
+        if rt.request_shutdown is not None:
+            asyncio.get_running_loop().call_later(0.15, rt.request_shutdown)
+        return {"status": "shutting_down"}
 
     @app.get("/api/scenarios")
     async def get_scenarios() -> dict[str, Any]:
@@ -415,9 +504,10 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
                 try:
                     envelope = parse_bridge_message(raw)
                 except ValidationError as exc:
+                    first_err = exc.errors()[0].get("msg", "invalid")
                     err = BridgeErrorMessage(
                         code="invalid_bridge_frame",
-                        message=f"Schema validation error: {exc.errors()[0].get('msg', 'invalid')}",
+                        message=f"Schema validation error: {first_err}",
                     )
                     await ws.send_json(err.model_dump(mode="json"))
                     continue

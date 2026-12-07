@@ -31,6 +31,9 @@ dev = [
   "ruff>=0.7.0,<1.0.0",
   "websockets>=13.0,<16.0",
 ]
+packaging = [
+  "pyinstaller>=6.11.0,<7.0.0",
+]
 
 [project.scripts]
 ghost-os = "ghost_os.__main__:main"

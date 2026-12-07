@@ -26,6 +26,8 @@ DEFAULT_PROVIDER_MODELS: dict[ProviderName, str] = {
 
 ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
+MOCK_MODEL_ID = DEFAULT_PROVIDER_MODELS["mock"]
+
 
 def validate_loopback_host(host: str) -> str:
     """Enforce local-only binding. Rejects 0.0.0.0, LAN IPs, and external interfaces."""
@@ -62,7 +64,7 @@ class GhostSettings(BaseSettings):
 
     provider: ProviderName = "mock"
     base_url: str = ""
-    model: str = "ghost-mock-v1"
+    model: str = ""
     api_key: SecretStr | None = None
 
     max_steps: int = Field(default=15, ge=1, le=50)
@@ -79,12 +81,23 @@ class GhostSettings(BaseSettings):
 
     bridge_shared_token: SecretStr | None = None
 
+    # Packaged desktop sidecar integration (set by the Electron main process)
+    sidecar_token: SecretStr | None = None
+    parent_pid: int | None = Field(default=None, ge=1)
+
     @field_validator("host")
     @classmethod
     def _enforce_loopback(cls, value: str) -> str:
         return validate_loopback_host(value)
 
-    @field_validator("api_key", "bridge_shared_token", mode="before")
+    @field_validator("parent_pid", mode="before")
+    @classmethod
+    def _empty_pid_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("api_key", "bridge_shared_token", "sidecar_token", mode="before")
     @classmethod
     def _empty_secret_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():
@@ -99,8 +112,15 @@ class GhostSettings(BaseSettings):
 
     @property
     def resolved_model(self) -> str:
-        """Return explicit model name or provider default."""
+        """Return explicit model name or provider default.
+
+        Never leaks the offline mock model id into a real provider (e.g. Ollama).
+        """
         cleaned = self.model.strip()
+        if self.provider != "mock" and cleaned == MOCK_MODEL_ID:
+            cleaned = ""
+        if self.provider == "mock":
+            return MOCK_MODEL_ID
         return cleaned if cleaned else DEFAULT_PROVIDER_MODELS[self.provider]
 
     @property

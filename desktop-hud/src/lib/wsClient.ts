@@ -1,4 +1,8 @@
-import type { ClientWsMessage, ServerWsMessage } from '@/types/protocol';
+import type {
+  ClientWsMessage,
+  OllamaDiscoveryResponse,
+  ServerWsMessage,
+} from '@/types/protocol';
 
 export type ConnectionState = 'connecting' | 'connected' | 'disconnected';
 
@@ -15,7 +19,7 @@ export class GhostWsClient {
   private socket: WebSocket | null = null;
   private reconnectTimer: number | null = null;
   private pingTimer: number | null = null;
-  private retryDelayMs = 600;
+  private retryDelayMs = 500;
   private disposed = false;
 
   constructor(options: WsClientOptions) {
@@ -43,7 +47,7 @@ export class GhostWsClient {
         ws.close();
         return;
       }
-      this.retryDelayMs = 600;
+      this.retryDelayMs = 500;
       this.onStatusChange('connected');
       this.startHeartbeat();
       this.send({ type: 'get_state' });
@@ -97,7 +101,7 @@ export class GhostWsClient {
   private scheduleReconnect(): void {
     if (this.reconnectTimer !== null || this.disposed) return;
     const delay = this.retryDelayMs;
-    this.retryDelayMs = Math.min(4000, Math.round(this.retryDelayMs * 1.45));
+    this.retryDelayMs = Math.min(3500, Math.round(this.retryDelayMs * 1.4));
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
@@ -116,6 +120,42 @@ export class GhostWsClient {
       window.clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+  }
+}
+
+export async function fetchOllamaModels(
+  apiUrl: string,
+  baseUrl?: string,
+  preferred?: string
+): Promise<OllamaDiscoveryResponse> {
+  const params = new URLSearchParams();
+  if (baseUrl?.trim()) params.set('base_url', baseUrl.trim());
+  if (preferred?.trim()) params.set('preferred', preferred.trim());
+  const qs = params.toString();
+  const endpoint = `${apiUrl.replace(/\/$/, '')}/api/ollama/models${qs ? `?${qs}` : ''}`;
+
+  try {
+    const res = await fetch(endpoint, { method: 'GET', cache: 'no-store' });
+    if (!res.ok) {
+      return {
+        available: false,
+        root_url: baseUrl || 'http://localhost:11434',
+        models: [],
+        chat_models: [],
+        recommended: null,
+        error: `Backend mengembalikan HTTP ${res.status} saat mendeteksi Ollama.`,
+      };
+    }
+    return (await res.json()) as OllamaDiscoveryResponse;
+  } catch {
+    return {
+      available: false,
+      root_url: baseUrl || 'http://localhost:11434',
+      models: [],
+      chat_models: [],
+      recommended: null,
+      error: 'Gagal menghubungi backend lokal untuk deteksi Ollama.',
+    };
   }
 }
 

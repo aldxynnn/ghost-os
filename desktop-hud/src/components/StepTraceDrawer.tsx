@@ -9,32 +9,34 @@ interface StepTraceDrawerProps {
 
 export const StepTraceDrawer: React.FC<StepTraceDrawerProps> = ({
   entries,
-  maxHeightClass = 'max-h-[248px]',
+  maxHeightClass = 'max-h-[min(248px,calc(100vh-110px))]',
 }) => {
   if (entries.length === 0) {
     return (
-      <div className="hud-no-drag mt-2 rounded-lg obsidian-shell px-3.5 py-4 text-center text-[11px] font-mono text-ink-muted animate-panel-in">
+      <div className="hud-no-drag mt-2 rounded-[10px] obsidian-shell px-3.5 py-4 text-center text-[11px] font-mono text-ink-muted animate-card-reveal">
         Belum ada jejak langkah untuk sesi ini.
       </div>
     );
   }
 
   return (
-    <div className="hud-no-drag mt-2 rounded-lg obsidian-shell overflow-hidden animate-panel-in">
+    <div className="hud-no-drag mt-2 rounded-[10px] obsidian-shell overflow-hidden animate-card-reveal">
       <div className="flex items-center justify-between px-3 py-1.5 bg-obsidian-900 border-b border-obsidian-700">
-        <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-ink-secondary">
+        <span className="text-[9.5px] font-mono font-semibold uppercase tracking-[0.13em] text-ink-secondary">
           Live Execution Trace
         </span>
-        <span className="text-[10px] font-mono tabular-nums text-ink-muted">
+        <span className="text-[9.5px] font-mono tabular-nums text-ink-muted">
           {entries.length} events
         </span>
       </div>
 
-      <div className={`stealth-scroll overflow-y-auto divide-y divide-obsidian-700/60 ${maxHeightClass}`}>
+      <div
+        className={`stealth-scroll overflow-y-auto divide-y divide-obsidian-700/65 ${maxHeightClass}`}
+      >
         {entries.map((entry, idx) => (
           <div
             key={`${entry.step}-${entry.phase}-${idx}`}
-            className="flex items-start gap-2.5 px-3 py-2 text-[11px] hover:bg-obsidian-900/60 transition-colors"
+            className="flex items-start gap-2.5 px-3 py-2 text-[11px] hover:bg-obsidian-900/65 transition-colors"
           >
             <span className="mt-0.5 shrink-0 font-mono text-[10px] tabular-nums text-ink-muted w-6">
               #{String(entry.step).padStart(2, '0')}
@@ -43,32 +45,34 @@ export const StepTraceDrawer: React.FC<StepTraceDrawerProps> = ({
             <span className="mt-0.5 shrink-0">{renderIcon(entry)}</span>
 
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span className="font-medium text-ink-primary truncate">{entry.title}</span>
                 {entry.source === 'local' && (
-                  <span className="shrink-0 rounded px-1 py-px text-[9px] font-mono uppercase bg-cyanice-soft text-cyanice border border-cyanice/30">
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-cyanice-soft text-cyanice border border-cyanice/35">
                     0-tok
                   </span>
                 )}
                 {entry.source === 'safety' && (
-                  <span className="shrink-0 rounded px-1 py-px text-[9px] font-mono uppercase bg-amberwarn-soft text-amberwarn border border-amberwarn/35">
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-amberwarn-soft text-amberwarn border border-amberwarn/40">
                     gate
                   </span>
                 )}
                 {entry.source === 'mock' && (
-                  <span className="shrink-0 rounded px-1 py-px text-[9px] font-mono uppercase bg-obsidian-800 text-ink-secondary border border-obsidian-700">
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono uppercase bg-obsidian-800 text-ink-secondary border border-obsidian-700">
                     mock
                   </span>
                 )}
               </div>
               {entry.detail && (
-                <p className="text-[10.5px] text-ink-secondary truncate mt-0.5">{entry.detail}</p>
+                <p className="text-[10.5px] text-ink-secondary truncate mt-0.5 leading-snug">
+                  {entry.detail}
+                </p>
               )}
             </div>
 
-            <div className="shrink-0 text-right font-mono text-[9.5px] tabular-nums text-ink-muted">
+            <div className="shrink-0 text-right font-mono text-[9.5px] tabular-nums text-ink-muted pl-1">
               {entry.tokens_saved_estimate > 0 ? (
-                <span className="text-cyanice">-{entry.tokens_saved_estimate}t</span>
+                <span className="text-cyanice font-medium">-{entry.tokens_saved_estimate}t</span>
               ) : entry.tokens_used > 0 ? (
                 <span>{entry.tokens_used}t</span>
               ) : entry.duration_ms > 0 ? (

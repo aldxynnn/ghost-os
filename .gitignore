@@ -41,7 +41,7 @@ htmlcov/
 coverage.xml
 .hypothesis/
 
-# Node.js / Electron / Vite
+# Node.js / Electron / Vite / Windows Installers
 node_modules/
 desktop-hud/node_modules/
 desktop-hud/dist/
@@ -49,6 +49,12 @@ desktop-hud/dist-electron/
 desktop-hud/release/
 desktop-hud/out/
 desktop-hud/.vite/
+backend/dist/
+backend/build/
+*.exe
+*.msi
+*.blockmap
+latest.yml
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -71,7 +77,8 @@ temp/
 *.swp
 *.swo
 *~
-screenshots/
+/screenshots/
+!/docs/screenshots/
 captures/
 *.pid
 
