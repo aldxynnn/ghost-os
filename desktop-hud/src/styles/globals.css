@@ -1,0 +1,79 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+}
+
+/* Electron frameless drag / interactive regions */
+.hud-drag {
+  -webkit-app-region: drag;
+}
+
+.hud-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Precision specular top hairline for Stealth Obsidian surfaces (no neon/purple gradients) */
+.obsidian-shell {
+  background-color: rgba(11, 13, 17, 0.96);
+  border: 1px solid #252b3b;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 24px 60px -16px rgba(0, 0, 0, 0.86);
+}
+
+.obsidian-surface {
+  background-color: #141821;
+  border: 1px solid #252b3b;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+/* Minimal keycap styling */
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 19px;
+  min-width: 19px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background-color: #141821;
+  border: 1px solid #252b3b;
+  border-bottom-color: #333c52;
+  color: #9aa5b8;
+  font-family: 'JetBrains Mono', 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+/* Thin stealth scrollbar */
+.stealth-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.stealth-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.stealth-scroll::-webkit-scrollbar-thumb {
+  background: #252b3b;
+  border-radius: 9999px;
+}
+
+.stealth-scroll::-webkit-scrollbar-thumb:hover {
+  background: #333c52;
+}

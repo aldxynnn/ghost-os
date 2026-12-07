@@ -1,0 +1,40 @@
+{
+  "name": "ghost-os-desktop-hud",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GhostOS Stealth Obsidian Electron HUD & Click-Through AR Highlight Overlay",
+  "license": "MIT",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:renderer": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "dev:electron": "npm run build:electron && wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .",
+    "dev": "concurrently -k -n renderer,electron -c cyan,gray \"npm run dev:renderer\" \"npm run dev:electron\"",
+    "start": "npm run build && electron .",
+    "typecheck:renderer": "tsc -p tsconfig.json --noEmit",
+    "typecheck:electron": "tsc -p tsconfig.electron.json --noEmit",
+    "typecheck": "npm run typecheck:renderer && npm run typecheck:electron",
+    "build:renderer": "vite build",
+    "build": "npm run build:renderer && npm run build:electron"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "^33.2.1",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.16",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "wait-on": "^8.0.1"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "ghost-os-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GhostOS — Autonomous Windows OS Operator & Visual Co-Pilot",
+  "license": "MIT",
+  "scripts": {
+    "setup:win": "powershell -ExecutionPolicy Bypass -File scripts/setup.ps1",
+    "dev": "powershell -ExecutionPolicy Bypass -File scripts/dev.ps1",
+    "dev:mock": "powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Provider mock",
+    "dev:ollama": "powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Provider ollama",
+    "hud:install": "npm --prefix desktop-hud install",
+    "hud:dev": "npm --prefix desktop-hud run dev",
+    "hud:typecheck": "npm --prefix desktop-hud run typecheck",
+    "hud:build": "npm --prefix desktop-hud run build",
+    "backend:test": "backend/.venv/Scripts/python -m pytest backend/tests -v",
+    "backend:lint": "backend/.venv/Scripts/python -m ruff check backend/src backend/tests",
+    "verify": "npm run backend:lint && npm run backend:test && npm run hud:typecheck && npm run hud:build"
+  }
+}
