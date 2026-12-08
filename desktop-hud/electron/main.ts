@@ -47,7 +47,9 @@ type HudLayoutMode =
   | 'command_settings'
   | 'command_skills'
   | 'command_history'
+  | 'command_mesh'
   | 'pill'
+  | 'pill_mesh'
   | 'pill_trace'
   | 'pill_interrupt'
   | 'pill_safety';
@@ -76,7 +78,9 @@ const LAYOUT_DIMENSIONS: Record<
   command_settings: { width: 716, height: 640, anchor: 'center' },
   command_skills: { width: 716, height: 590, anchor: 'center' },
   command_history: { width: 716, height: 596, anchor: 'center' },
+  command_mesh: { width: 716, height: 616, anchor: 'center' },
   pill: { width: 696, height: 70, anchor: 'top' },
+  pill_mesh: { width: 696, height: 152, anchor: 'top' },
   pill_interrupt: { width: 696, height: 146, anchor: 'top' },
   pill_trace: { width: 696, height: 356, anchor: 'top' },
   pill_safety: { width: 696, height: 396, anchor: 'top' },

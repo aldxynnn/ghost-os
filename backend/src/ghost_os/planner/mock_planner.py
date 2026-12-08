@@ -103,7 +103,10 @@ class MockPlanner:
             )
 
         # 2. Destructive / sensitive UI click scenario -> tests SafetyGuard UI rules
-        if _SAFETY_PROMPT_RE.search(request.prompt):
+        is_mesh_record_prompt = (
+            "android mesh" in prompt_lower or "top pick:" in prompt_lower
+        ) and any(kw in prompt_lower for kw in ("notepad", "record", "catat", "write", "tulis"))
+        if not is_mesh_record_prompt and _SAFETY_PROMPT_RE.search(request.prompt):
             already_triggered = any(
                 "delete permanently" in h.lower() or "checkout" in h.lower() or "send" in h.lower()
                 for h in request.history
@@ -156,13 +159,19 @@ class MockPlanner:
 
         if editor is not None and not typed_done and not editor.val.strip():
             sample_text = "GhostOS v2.0 — Autonomous Windows Operator & Visual Co-Pilot ready."
+            if "android mesh" in prompt_lower or "top pick:" in prompt_lower:
+                sample_text = request.prompt.strip()[:360]
             return PlannedAction(
                 action=ActionType.TYPE,
                 target_ref=editor.ref,
                 target_rect=editor.rect,
                 target_label=editor.name or "Text Editor",
                 text=sample_text,
-                instruction="Type release notes into Text Editor",
+                instruction=(
+                    "Type Android Mesh findings into Text Editor"
+                    if "android mesh" in prompt_lower or "top pick:" in prompt_lower
+                    else "Type release notes into Text Editor"
+                ),
                 thought="Editor is empty; inserting requested draft text.",
                 source="mock",
                 confidence=0.96,

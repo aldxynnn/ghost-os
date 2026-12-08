@@ -17,9 +17,13 @@ from pydantic import BaseModel, Field, SecretStr, TypeAdapter, ValidationError
 from ghost_os import __version__
 from ghost_os.bridge.droidpilot_bridge import (
     BRIDGE_PROTOCOL_VERSION,
+    DEFAULT_DROIDPILOT_PORT,
+    MESH_PROTOCOL_VERSION,
     BridgeErrorMessage,
+    DroidPilotBridgeClient,
     DroidPilotBridgeRouter,
     parse_bridge_message,
+    setup_adb_forward,
 )
 from ghost_os.config import (
     DEFAULT_PROVIDER_BASE_URLS,
@@ -32,6 +36,7 @@ from ghost_os.config import (
 from ghost_os.executor.action_executor import ActionExecutor
 from ghost_os.history import SessionHistoryStore, SessionRecord
 from ghost_os.logging_utils import register_runtime_secret
+from ghost_os.mesh.mesh_coordinator import MeshCoordinator, is_mesh_command
 from ghost_os.observer.compact_serializer import CompactSerializer
 from ghost_os.observer.uia_observer import ObserverProtocol, create_default_observer
 from ghost_os.orchestrator.agent_orchestrator import AgentOrchestrator
@@ -47,10 +52,12 @@ from ghost_os.planner.ollama_discovery import (
 from ghost_os.safety.safety_guard import SafetyApprovalRegistry, SafetyGuard
 from ghost_os.schemas import (
     ActionType,
+    AgentMode,
     CopilotAdvanceMessage,
     EmergencyStopMessage,
     ErrorEventMessage,
     HudInboundMessage,
+    MeshSafetyResponseMessage,
     PingMessage,
     PongEventMessage,
     Rect,
@@ -172,6 +179,69 @@ class ReplanRestRequest(BaseModel):
     source: Literal["voice", "text"] = "voice"
 
 
+class MeshAdbForwardRequest(BaseModel):
+    """REST payload for configuring `adb forward tcp:<port> tcp:<remote_port>`."""
+
+    port: int = Field(default=DEFAULT_DROIDPILOT_PORT, ge=1024, le=65535)
+    remote_port: int | None = Field(default=None, ge=1024, le=65535)
+    serial: str | None = Field(default=None, max_length=128)
+
+
+class MeshConnectRequest(BaseModel):
+    """REST payload for pairing GhostOS with DroidPilot v3.1 over loopback WebSocket."""
+
+    host: str = Field(default="127.0.0.1", max_length=64)
+    port: int = Field(default=DEFAULT_DROIDPILOT_PORT, ge=1, le=65535)
+    token: str | None = Field(default=None, max_length=512)
+    auto_adb_forward: bool = False
+    remote_port: int | None = Field(default=None, ge=1024, le=65535)
+    serial: str | None = Field(default=None, max_length=128)
+
+
+class MeshRunRequest(BaseModel):
+    """REST payload for executing a cross-device Windows <-> Android Mesh mission."""
+
+    prompt: str = Field(min_length=1, max_length=2000)
+    mode: AgentMode = AgentMode.AUTO_ACT
+    max_steps: int | None = Field(default=None, ge=1, le=50)
+    skill_id: int | None = Field(default=None, ge=0)
+    skill_name: str = Field(default="", max_length=160)
+    parameters: dict[str, Any] = Field(default_factory=dict)
+    windows_prompt: str | None = Field(default=None, max_length=2000)
+    simulate: bool = False
+    wait: bool = False
+
+
+class MeshSimulateRequest(BaseModel):
+    """REST payload for running a deterministic loopback DroidPilot Mesh simulation."""
+
+    prompt: str = Field(
+        default=(
+            "/mesh Compare top NVMe SSD 1TB prices on Android marketplace "
+            "-> Open Notepad and record Android Mesh top pick: {{android_top_pick}}"
+        ),
+        max_length=2000,
+    )
+    mode: AgentMode = AgentMode.AUTO_ACT
+    trigger_safety: bool = False
+    connect_only: bool = False
+    step_delay_s: float = Field(default=0.25, ge=0.0, le=5.0)
+    wait: bool = False
+
+
+class MeshSafetyRequest(BaseModel):
+    """REST payload for mirroring remote Android Safety Gate approval/cancel from HUD."""
+
+    decision: Literal["approve", "reject"]
+    confirmation_id: str | None = Field(default=None, max_length=64)
+
+
+class MeshStopRequest(BaseModel):
+    """REST payload for dual-device Emergency Stop."""
+
+    reason: str = Field(default="api_mesh_stop", max_length=120)
+
+
 class GhostRuntime:
     """Owns the active orchestrator, WebSocket hub, skills, history, and hot-swappable config."""
 
@@ -222,6 +292,22 @@ class GhostRuntime:
             )
         )
         self.orchestrator = self._build_orchestrator()
+        self.mesh_client = DroidPilotBridgeClient(
+            host="127.0.0.1",
+            port=DEFAULT_DROIDPILOT_PORT,
+            token=(
+                self.settings.bridge_shared_token.get_secret_value()
+                if self.settings.bridge_shared_token
+                else None
+            ),
+        )
+        self.mesh = MeshCoordinator(
+            bridge_client=self.mesh_client,
+            orchestrator_getter=lambda: self.orchestrator,
+            on_mesh_status=self.broadcast_json,
+            on_state=self.broadcast_state,
+            on_trace=self.broadcast_trace,
+        )
 
     def _build_planner(self) -> PlannerProtocol:
         if self._custom_planner is not None:
@@ -442,12 +528,37 @@ class GhostRuntime:
                 await self.broadcast_state(self.orchestrator.current_state)
 
             case StartTaskMessage():
-                if self.orchestrator.is_active:
+                if self.orchestrator.is_active or self.mesh.is_active:
                     await ws.send_json(
                         ErrorEventMessage(
                             code="agent_busy",
                             message="An agent run is already active. Press Esc to stop it first.",
                         ).model_dump(mode="json")
+                    )
+                    return
+
+                if is_mesh_command(msg.prompt):
+                    if not self.mesh.is_connected:
+                        if "--sim" in msg.prompt.lower():
+                            await self.mesh.start_simulation()
+                        else:
+                            await ws.send_json(
+                                ErrorEventMessage(
+                                    code="mesh_offline",
+                                    message=(
+                                        "Android Mesh offline. Buka panel Android Mesh untuk "
+                                        "Auto ADB Forward & Connect, atau klik Run Mesh Simulation."
+                                    ),
+                                ).model_dump(mode="json")
+                            )
+                            return
+
+                    self._active_task = asyncio.create_task(
+                        self.mesh.execute_mesh_mission(
+                            msg.prompt,
+                            mode=msg.mode,
+                            max_steps=msg.max_steps,
+                        )
                     )
                     return
 
@@ -506,6 +617,19 @@ class GhostRuntime:
                         ).model_dump(mode="json")
                     )
 
+            case MeshSafetyResponseMessage():
+                try:
+                    await self.mesh.resolve_remote_safety(
+                        msg.decision, confirmation_id=msg.confirmation_id
+                    )
+                except ConnectionError as exc:
+                    await ws.send_json(
+                        ErrorEventMessage(
+                            code="mesh_offline",
+                            message=str(exc),
+                        ).model_dump(mode="json")
+                    )
+
             case CopilotAdvanceMessage():
                 accepted = self.orchestrator.advance_copilot(msg.action)
                 if not accepted:
@@ -517,16 +641,21 @@ class GhostRuntime:
                     )
 
             case EmergencyStopMessage():
-                self.orchestrator.emergency_stop(msg.reason)
+                await self.emergency_stop(msg.reason)
                 await self.broadcast_state(self.orchestrator.current_state)
+
+    async def emergency_stop(self, reason: str = "user_hotkey_esc") -> dict[str, Any]:
+        """Dual-device kill switch: halts Windows execution and sends STOP to DroidPilot."""
+        return await self.mesh.emergency_stop(reason)
 
     async def shutdown(self) -> None:
         self.skill_recorder.cancel()
-        self.orchestrator.emergency_stop("server_shutdown")
+        await self.emergency_stop("server_shutdown")
         if self._active_task is not None and not self._active_task.done():
             self._active_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._active_task
+        await self.mesh.disconnect()
 
 
 def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
@@ -573,6 +702,8 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
             "phase": rt.orchestrator.current_state.phase.value,
             "bridge_protocol": BRIDGE_PROTOCOL_VERSION,
             "bridge_devices": len(rt.bridge.connected_devices),
+            "mesh_protocol": MESH_PROTOCOL_VERSION,
+            "mesh_connected": rt.mesh.is_connected,
         }
 
     @app.get("/api/config")
@@ -805,7 +936,7 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Not found")
         if not x_ghost_sidecar_token or not hmac.compare_digest(x_ghost_sidecar_token, expected):
             raise HTTPException(status_code=403, detail="Invalid sidecar token")
-        rt.orchestrator.emergency_stop("sidecar_shutdown")
+        await rt.emergency_stop("sidecar_shutdown")
         if rt.request_shutdown is not None:
             asyncio.get_running_loop().call_later(0.15, rt.request_shutdown)
         return {"status": "shutting_down"}
@@ -813,6 +944,150 @@ def create_app(runtime: GhostRuntime | None = None) -> FastAPI:
     @app.get("/api/scenarios")
     async def get_scenarios() -> dict[str, Any]:
         return {"scenarios": DEMO_SCENARIOS}
+
+    # ── Cross-Device Autonomous AI Mesh (GhostOS <-> DroidPilot v3.1) ────────
+    @app.get("/api/mesh/status")
+    async def get_mesh_status() -> dict[str, Any]:
+        return rt.mesh.public_status()
+
+    @app.get("/api/mesh/skills")
+    async def get_mesh_skills() -> dict[str, Any]:
+        status = rt.mesh.public_status()
+        return {
+            "connected": status["connected"],
+            "simulated": status["simulated"],
+            "protocol_version": status["protocol_version"],
+            "device_model": status["device_model"],
+            "skills": status["available_skills"],
+        }
+
+    @app.post("/api/mesh/adb-forward")
+    async def post_mesh_adb_forward(body: MeshAdbForwardRequest) -> dict[str, Any]:
+        try:
+            res = await setup_adb_forward(
+                port=body.port,
+                remote_port=body.remote_port,
+                serial=body.serial,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return res.model_dump(mode="json")
+
+    @app.post("/api/mesh/connect")
+    async def post_mesh_connect(body: MeshConnectRequest) -> dict[str, Any]:
+        try:
+            status = await rt.mesh.connect(
+                host=body.host,
+                port=body.port,
+                token=body.token,
+                auto_adb_forward=body.auto_adb_forward,
+                remote_port=body.remote_port,
+                serial=body.serial,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (ConnectionError, PermissionError, TimeoutError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"connected": True, "status": status}
+
+    @app.post("/api/mesh/disconnect")
+    async def post_mesh_disconnect() -> dict[str, Any]:
+        status = await rt.mesh.disconnect()
+        return {"connected": False, "status": status}
+
+    @app.post("/api/mesh/run")
+    async def post_mesh_run(body: MeshRunRequest) -> dict[str, Any]:
+        if rt.orchestrator.is_active or rt.mesh.is_active:
+            raise HTTPException(
+                status_code=409,
+                detail="An agent or cross-device Mesh session is already active.",
+            )
+        if not rt.mesh.is_connected:
+            if body.simulate:
+                await rt.mesh.start_simulation()
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Android Mesh is offline. Connect to DroidPilot or enable simulate.",
+                )
+
+        coro = rt.mesh.execute_mesh_mission(
+            body.prompt,
+            mode=body.mode,
+            max_steps=body.max_steps,
+            skill_id=body.skill_id,
+            skill_name=body.skill_name,
+            parameters=body.parameters,
+            windows_prompt=body.windows_prompt,
+        )
+        if body.wait:
+            result = await coro
+            return {
+                "accepted": True,
+                "correlation_id": result.correlation_id,
+                "status": result.status,
+                "summary": result.summary,
+                "shared_context": result.shared_context.to_public_dict(),
+                "windows_prompt_rendered": result.windows_prompt_rendered,
+                "mesh": rt.mesh.public_status(),
+            }
+
+        rt._active_task = asyncio.create_task(coro)
+        return {
+            "accepted": True,
+            "mesh": rt.mesh.public_status(),
+        }
+
+    @app.post("/api/mesh/simulate")
+    async def post_mesh_simulate(body: MeshSimulateRequest) -> dict[str, Any]:
+        if rt.orchestrator.is_active or rt.mesh.is_active:
+            raise HTTPException(
+                status_code=409,
+                detail="Stop the active session before starting a Mesh simulation.",
+            )
+        status = await rt.mesh.start_simulation(
+            trigger_safety=body.trigger_safety,
+            step_delay_s=body.step_delay_s,
+        )
+        if body.connect_only:
+            return {"accepted": True, "simulated": True, "mesh": status}
+
+        coro = rt.mesh.execute_mesh_mission(body.prompt, mode=body.mode)
+        if body.wait:
+            result = await coro
+            return {
+                "accepted": True,
+                "simulated": True,
+                "correlation_id": result.correlation_id,
+                "status": result.status,
+                "summary": result.summary,
+                "shared_context": result.shared_context.to_public_dict(),
+                "mesh": rt.mesh.public_status(),
+            }
+
+        rt._active_task = asyncio.create_task(coro)
+        return {
+            "accepted": True,
+            "simulated": True,
+            "mesh": rt.mesh.public_status(),
+        }
+
+    @app.post("/api/mesh/safety")
+    async def post_mesh_safety(body: MeshSafetyRequest) -> dict[str, Any]:
+        try:
+            return await rt.mesh.resolve_remote_safety(
+                body.decision,
+                confirmation_id=body.confirmation_id,
+            )
+        except ConnectionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/api/mesh/stop")
+    async def post_mesh_stop(body: MeshStopRequest | None = None) -> dict[str, Any]:
+        reason = body.reason if body is not None else "api_mesh_stop"
+        result = await rt.emergency_stop(reason)
+        await rt.broadcast_state(rt.orchestrator.current_state)
+        return result
 
     @app.get("/api/bridge/devices")
     async def get_bridge_devices() -> dict[str, Any]:

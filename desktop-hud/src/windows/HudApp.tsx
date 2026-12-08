@@ -7,8 +7,10 @@ import {
   DEFAULT_API_URL,
   DEFAULT_WS_URL,
   GhostWsClient,
+  fetchMeshStatus,
   fetchSessions,
   fetchSkills,
+  submitMeshSafetyDecision,
   type ConnectionState,
 } from '@/lib/wsClient';
 import {
@@ -19,6 +21,7 @@ import {
   type DemoScenario,
   type HighlightPayload,
   type HudLayoutMode,
+  type MeshStatusPayload,
   type PublicConfig,
   type RecordingStatus,
   type ServerWsMessage,
@@ -74,6 +77,33 @@ const EMPTY_RECORDING: RecordingStatus = {
   started_at: null,
   step_count: 0,
   steps: [],
+};
+
+const INITIAL_MESH_STATUS: MeshStatusPayload = {
+  connected: false,
+  simulated: false,
+  host: '127.0.0.1',
+  port: 8765,
+  endpoint: 'ws://127.0.0.1:8765',
+  has_token: false,
+  protocol_version: '3.1',
+  device: 'android',
+  device_model: '',
+  app_version: '',
+  accessibility_ready: false,
+  guardian_enabled: false,
+  available_skills: [],
+  active: false,
+  correlation_id: null,
+  handoff_stage: 'idle',
+  active_device: null,
+  status_text: 'Android Mesh offline',
+  steps: [],
+  pending_safety: null,
+  last_artifact: null,
+  shared_context: null,
+  last_error: null,
+  timestamp: new Date().toISOString(),
 };
 
 const INITIAL_STATE: StateEventMessage = {
@@ -138,6 +168,7 @@ export const HudApp: React.FC = () => {
   const [recording, setRecording] = useState<RecordingStatus>(EMPTY_RECORDING);
   const [skillsStorageDir, setSkillsStorageDir] = useState<string>('');
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [meshStatus, setMeshStatus] = useState<MeshStatusPayload>(INITIAL_MESH_STATUS);
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(true);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [focusTrigger, setFocusTrigger] = useState<number>(0);
@@ -148,8 +179,9 @@ export const HudApp: React.FC = () => {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const themeRef = useRef<ThemeId>(theme);
   const isActiveRef = useRef<boolean>(false);
+  const isPillActive = agentState.active || meshStatus.active;
   themeRef.current = theme;
-  isActiveRef.current = agentState.active;
+  isActiveRef.current = isPillActive;
 
   // Apply & sync theme persistently across Window 1 (HUD) and Window 2 (AR Overlay)
   useEffect(() => {
@@ -174,6 +206,12 @@ export const HudApp: React.FC = () => {
   const refreshSessions = useCallback(() => {
     void fetchSessions(endpoints.apiUrl).then((list) => {
       setSessions(list);
+    });
+  }, [endpoints.apiUrl]);
+
+  const refreshMesh = useCallback(() => {
+    void fetchMeshStatus(endpoints.apiUrl).then((status) => {
+      if (status) setMeshStatus(status);
     });
   }, [endpoints.apiUrl]);
 
@@ -254,6 +292,12 @@ export const HudApp: React.FC = () => {
           window.ghostAPI?.setAgentActive(msg.active);
         } else if (msg.type === 'trace_entry') {
           setTrace((prev) => [...prev.slice(-79), msg.entry]);
+        } else if (msg.type === 'mesh_status') {
+          setMeshStatus(msg);
+          if (msg.active || msg.pending_safety) {
+            setShowOnboarding(false);
+          }
+          window.ghostAPI?.setAgentActive(Boolean(isActiveRef.current || msg.active));
         } else if (msg.type === 'error') {
           setErrorToast(msg.message);
         }
@@ -284,10 +328,11 @@ export const HudApp: React.FC = () => {
       });
     refreshSkills();
     refreshSessions();
+    refreshMesh();
     return () => {
       cancelled = true;
     };
-  }, [connection, endpoints.apiUrl, refreshSessions, refreshSkills]);
+  }, [connection, endpoints.apiUrl, refreshMesh, refreshSessions, refreshSkills]);
 
   // Poll skill recording count gently while OS click-watcher recording is active
   useEffect(() => {
@@ -323,7 +368,7 @@ export const HudApp: React.FC = () => {
 
   // Local Esc & Alt+V fallback while HUD window holds focus during an active session
   useEffect(() => {
-    if (!agentState.active) return;
+    if (!isPillActive && !meshStatus.pending_safety) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -336,17 +381,25 @@ export const HudApp: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [agentState.active, sendEmergencyStop]);
+  }, [isPillActive, meshStatus.pending_safety, sendEmergencyStop]);
 
   // Compute active layout mode & track exact rendered height via ResizeObserver (100/125/150% DPI)
-  const layoutMode: HudLayoutMode = agentState.active
-    ? agentState.phase === 'SAFETY_PAUSE' && agentState.safety_prompt
+  const hasAnySafety =
+    (agentState.phase === 'SAFETY_PAUSE' && agentState.safety_prompt !== null) ||
+    meshStatus.pending_safety !== null;
+  const showMeshHandoffInPill =
+    meshStatus.active || (meshStatus.connected && meshStatus.handoff_stage !== 'idle');
+
+  const layoutMode: HudLayoutMode = isPillActive
+    ? hasAnySafety
       ? 'pill_safety'
       : traceOpen
         ? 'pill_trace'
         : interruptOpen
           ? 'pill_interrupt'
-          : 'pill'
+          : showMeshHandoffInPill
+            ? 'pill_mesh'
+            : 'pill'
     : showOnboarding
       ? 'onboarding'
       : activeDrawer === 'settings'
@@ -355,7 +408,9 @@ export const HudApp: React.FC = () => {
           ? 'command_skills'
           : activeDrawer === 'history'
             ? 'command_history'
-            : 'command';
+            : activeDrawer === 'mesh'
+              ? 'command_mesh'
+              : 'command';
 
   useEffect(() => {
     const api = window.ghostAPI;
@@ -450,15 +505,33 @@ export const HudApp: React.FC = () => {
     });
   };
 
+  const handleMeshSafetyDecision = (
+    decision: 'approve' | 'reject',
+    confirmationId?: string
+  ) => {
+    const sent = clientRef.current?.send({
+      type: 'mesh_safety_response',
+      decision,
+      confirmation_id: confirmationId,
+    });
+    if (!sent) {
+      void submitMeshSafetyDecision(endpoints.apiUrl, decision, confirmationId).then((res) => {
+        if (res.status) setMeshStatus(res.status);
+        if (res.error) setErrorToast(res.error);
+      });
+    }
+  };
+
   const handleCopilotAdvance = (action: 'next' | 'skip' | 'complete') => {
     clientRef.current?.send({ type: 'copilot_advance', action });
   };
 
   return (
     <main ref={rootRef} className="w-full min-h-0 bg-transparent">
-      {agentState.active ? (
+      {isPillActive ? (
         <DynamicPill
           state={agentState}
+          mesh={meshStatus}
           trace={trace}
           traceOpen={traceOpen}
           onToggleTrace={() => setTraceOpen((v) => !v)}
@@ -467,6 +540,7 @@ export const HudApp: React.FC = () => {
           onReplan={handleReplan}
           onEmergencyStop={() => sendEmergencyStop('pill_stop_button')}
           onSafetyDecision={handleSafetyDecision}
+          onMeshSafetyDecision={handleMeshSafetyDecision}
           onCopilotAdvance={handleCopilotAdvance}
           voiceTrigger={voiceTrigger}
         />
@@ -480,6 +554,7 @@ export const HudApp: React.FC = () => {
       ) : (
         <CommandBar
           apiUrl={endpoints.apiUrl}
+          backendPort={endpoints.port}
           portLabel={`127.0.0.1:${endpoints.port}`}
           theme={theme}
           onThemeChange={handleThemeChange}
@@ -495,6 +570,10 @@ export const HudApp: React.FC = () => {
           connection={connection}
           state={agentState}
           config={config}
+          mesh={meshStatus}
+          onMeshUpdated={setMeshStatus}
+          onRefreshMesh={refreshMesh}
+          onMeshSafetyDecision={handleMeshSafetyDecision}
           scenarios={scenarios}
           skills={skills}
           recording={recording}
@@ -508,6 +587,7 @@ export const HudApp: React.FC = () => {
             if (tab !== 'history') handlePreviewHighlight(null);
             if (tab === 'skills') refreshSkills();
             if (tab === 'history') refreshSessions();
+            if (tab === 'mesh') refreshMesh();
             setActiveDrawer(tab);
           }}
           onOpenQuickSetup={() => {

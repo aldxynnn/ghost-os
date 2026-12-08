@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Mic,
   ShieldAlert,
+  Smartphone,
   Sparkles,
   Terminal,
   XCircle,
@@ -81,6 +82,11 @@ export const StepTraceDrawer: React.FC<StepTraceDrawerProps> = ({
                     mock
                   </span>
                 )}
+                {entry.source === 'mesh' && (
+                  <span className="shrink-0 rounded px-1 py-px text-[8.5px] font-mono font-semibold uppercase bg-cyanice-soft text-cyanice-text border border-cyanice/45">
+                    mesh
+                  </span>
+                )}
               </div>
               {entry.detail && (
                 <p className="text-[10.5px] text-ink-secondary truncate mt-0.5 leading-snug">
@@ -122,6 +128,9 @@ function renderIcon(entry: StepTraceEntry): React.ReactNode {
   }
   if (entry.source === 'user') {
     return <Mic className="w-3.5 h-3.5 text-crimsonstop" strokeWidth={2} />;
+  }
+  if (entry.source === 'mesh') {
+    return <Smartphone className="w-3.5 h-3.5 text-cyanice-text" strokeWidth={2} />;
   }
   if (entry.source === 'local') {
     return <Zap className="w-3.5 h-3.5 text-cyanice-text" strokeWidth={2} />;

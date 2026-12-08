@@ -1,6 +1,9 @@
 import type {
   ActionType,
+  AdbForwardResponse,
+  AgentMode,
   ClientWsMessage,
+  MeshStatusPayload,
   OllamaConnectionTestResponse,
   OllamaDiscoveryResponse,
   RecordingStatus,
@@ -395,6 +398,164 @@ export async function deleteSessionById(apiUrl: string, runId: string): Promise<
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+// ── Cross-Device Android Mesh API (DroidPilot v3.1) ─────────────────────────
+
+export async function fetchMeshStatus(apiUrl: string): Promise<MeshStatusPayload | null> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/status`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as MeshStatusPayload;
+  } catch {
+    return null;
+  }
+}
+
+export async function setupMeshAdbForward(
+  apiUrl: string,
+  payload: { port?: number; remote_port?: number; serial?: string }
+): Promise<AdbForwardResponse> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/adb-forward`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as Partial<AdbForwardResponse> & { detail?: string };
+    if (!res.ok) {
+      return {
+        ok: false,
+        port: payload.port ?? 8765,
+        remote_port: payload.remote_port ?? payload.port ?? 8765,
+        command: `adb forward tcp:${payload.port ?? 8765} tcp:${payload.remote_port ?? payload.port ?? 8765}`,
+        stdout: '',
+        stderr: '',
+        error_code: 'http_error',
+        message: data.detail || `Backend returned HTTP ${res.status}`,
+      };
+    }
+    return data as AdbForwardResponse;
+  } catch {
+    return {
+      ok: false,
+      port: payload.port ?? 8765,
+      remote_port: payload.remote_port ?? payload.port ?? 8765,
+      command: `adb forward tcp:${payload.port ?? 8765} tcp:${payload.remote_port ?? payload.port ?? 8765}`,
+      stdout: '',
+      stderr: '',
+      error_code: 'backend_offline',
+      message: 'Gagal menghubungi backend lokal GhostOS.',
+    };
+  }
+}
+
+export async function connectAndroidMesh(
+  apiUrl: string,
+  payload: {
+    host?: string;
+    port: number;
+    remote_port?: number;
+    token?: string;
+    auto_adb_forward: boolean;
+  }
+): Promise<{ status?: MeshStatusPayload; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/connect`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { status?: MeshStatusPayload; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { status: data.status };
+  } catch {
+    return { error: 'Gagal menghubungi backend lokal GhostOS.' };
+  }
+}
+
+export async function disconnectAndroidMesh(apiUrl: string): Promise<MeshStatusPayload | null> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/disconnect`, {
+      method: 'POST',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { status?: MeshStatusPayload };
+    return data.status ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runAndroidMeshSimulation(
+  apiUrl: string,
+  payload: {
+    prompt?: string;
+    mode?: AgentMode;
+    trigger_safety?: boolean;
+    connect_only?: boolean;
+  } = {}
+): Promise<{ mesh?: MeshStatusPayload; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/simulate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { mesh?: MeshStatusPayload; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { mesh: data.mesh };
+  } catch {
+    return { error: 'Gagal menjalankan Mesh Simulation (backend offline).' };
+  }
+}
+
+export async function runAndroidMeshMission(
+  apiUrl: string,
+  payload: {
+    prompt: string;
+    mode?: AgentMode;
+    skill_id?: number;
+    skill_name?: string;
+    parameters?: Record<string, unknown>;
+  }
+): Promise<{ mesh?: MeshStatusPayload; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json()) as { mesh?: MeshStatusPayload; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { mesh: data.mesh };
+  } catch {
+    return { error: 'Gagal menjalankan misi Cross-Device Mesh.' };
+  }
+}
+
+export async function submitMeshSafetyDecision(
+  apiUrl: string,
+  decision: 'approve' | 'reject',
+  confirmationId?: string
+): Promise<{ status?: MeshStatusPayload; error?: string }> {
+  try {
+    const res = await fetch(`${apiUrl.replace(/\/$/, '')}/api/mesh/safety`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        decision,
+        confirmation_id: confirmationId || undefined,
+      }),
+    });
+    const data = (await res.json()) as { status?: MeshStatusPayload; detail?: string };
+    if (!res.ok) return { error: data.detail || `HTTP ${res.status}` };
+    return { status: data.status };
+  } catch {
+    return { error: 'Gagal mengirim keputusan Remote Safety Gate.' };
   }
 }
 

@@ -11,11 +11,15 @@ import {
   Play,
   Settings,
   ShieldAlert,
+  Smartphone,
   Terminal,
   X,
 } from 'lucide-react';
+import { AndroidMeshPanel } from '@/components/AndroidMeshPanel';
 import { GhostMark } from '@/components/GhostMark';
+import { MeshHandoffBanner } from '@/components/MeshHandoffBanner';
 import { ModeSwitch } from '@/components/ModeSwitch';
+import { RemoteSafetyGateCard } from '@/components/RemoteSafetyGateCard';
 import { SettingsPanel } from '@/components/SettingsPanel';
 import { SkillsDrawer } from '@/components/SkillsDrawer';
 import { TimeTravelDrawer } from '@/components/TimeTravelDrawer';
@@ -28,6 +32,7 @@ import {
   type ConfigUpdatePayload,
   type DemoScenario,
   type HighlightPayload,
+  type MeshStatusPayload,
   type OllamaConnectionTestResponse,
   type PublicConfig,
   type RecordingStatus,
@@ -39,10 +44,11 @@ import {
   type ThemeId,
 } from '@/types/protocol';
 
-export type CommandDrawerTab = 'none' | 'settings' | 'skills' | 'history';
+export type CommandDrawerTab = 'none' | 'settings' | 'skills' | 'history' | 'mesh';
 
 interface CommandBarProps {
   apiUrl: string;
+  backendPort: number;
   portLabel: string;
   theme: ThemeId;
   onThemeChange: (theme: ThemeId) => void;
@@ -55,6 +61,10 @@ interface CommandBarProps {
   connection: ConnectionState;
   state: StateEventMessage;
   config: Partial<PublicConfig>;
+  mesh: MeshStatusPayload;
+  onMeshUpdated: (next: MeshStatusPayload) => void;
+  onRefreshMesh: () => void;
+  onMeshSafetyDecision: (decision: 'approve' | 'reject', confirmationId?: string) => void;
   scenarios: DemoScenario[];
   skills: SkillSummary[];
   recording: RecordingStatus;
@@ -80,6 +90,7 @@ interface CommandBarProps {
 
 export const CommandBar: React.FC<CommandBarProps> = ({
   apiUrl,
+  backendPort,
   portLabel,
   theme,
   onThemeChange,
@@ -92,6 +103,10 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   connection,
   state,
   config,
+  mesh,
+  onMeshUpdated,
+  onRefreshMesh,
+  onMeshSafetyDecision,
   scenarios,
   skills,
   recording,
@@ -147,6 +162,11 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const settingsOpen = activeDrawer === 'settings';
   const skillsOpen = activeDrawer === 'skills';
   const historyOpen = activeDrawer === 'history';
+  const meshOpen = activeDrawer === 'mesh';
+  const meshSkillCount = mesh.available_skills.length;
+  const meshStatusLabel = mesh.connected
+    ? `Android Mesh: Online (${mesh.device_model || 'Android'} • ${meshSkillCount} ${meshSkillCount === 1 ? 'Skill' : 'Skills'})`
+    : 'Android Mesh: Offline';
 
   const toggleDrawer = (tab: Exclude<CommandDrawerTab, 'none'>) => {
     onDrawerChange(activeDrawer === tab ? 'none' : tab);
@@ -158,6 +178,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     const token = trimmed.slice(1).split(/\s+/)[0]?.toLowerCase() ?? '';
     return token;
   }, [prompt]);
+
+  const showMeshSlashHint =
+    slashQuery !== null && (slashQuery === '' || 'mesh'.startsWith(slashQuery));
 
   const matchingSkills = useMemo(() => {
     if (slashQuery === null) return [];
@@ -186,9 +209,15 @@ export const CommandBar: React.FC<CommandBarProps> = ({
       }
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      if (slashQuery !== null && matchingSkills.length > 0 && !prompt.includes(' ')) {
-        onPromptChange(`/${matchingSkills[0].slug} `);
-        return;
+      if (slashQuery !== null && !prompt.includes(' ')) {
+        if (slashQuery && 'mesh'.startsWith(slashQuery)) {
+          onPromptChange('/mesh ');
+          return;
+        }
+        if (matchingSkills.length > 0) {
+          onPromptChange(`/${matchingSkills[0].slug} `);
+          return;
+        }
       }
       onModeChange(mode === 'AUTO_ACT' ? 'COPILOT_AR' : 'AUTO_ACT');
     } else if (e.key === 'v' && e.altKey) {
@@ -281,6 +310,30 @@ export const CommandBar: React.FC<CommandBarProps> = ({
 
             <button
               type="button"
+              onClick={() => toggleDrawer('mesh')}
+              title={meshStatusLabel}
+              aria-expanded={meshOpen}
+              className={[
+                'relative inline-flex h-7 items-center gap-1 rounded-[6px] px-2 border text-[10px] font-mono transition-colors shrink-0',
+                meshOpen
+                  ? 'bg-obsidian-800 border-cyanice text-cyanice-text'
+                  : mesh.connected
+                    ? 'bg-verified-soft border-verified/45 text-verified'
+                    : 'bg-obsidian-900 border-obsidian-700 text-ink-secondary hover:text-ink-primary hover:border-obsidian-600',
+              ].join(' ')}
+            >
+              <Smartphone className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <span className="hidden md:inline">Mesh</span>
+              <span
+                className={[
+                  'h-1.5 w-1.5 rounded-full shrink-0',
+                  mesh.connected ? 'bg-verified' : 'bg-ink-muted',
+                ].join(' ')}
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={() => toggleDrawer('skills')}
               title="Semantic Skill Recorder & /skill Library"
               aria-expanded={skillsOpen}
@@ -346,8 +399,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                 onKeyDown={handleKeyDown}
                 placeholder={
                   mode === 'AUTO_ACT'
-                    ? 'Perintahkan GhostOS, atau ketik /nama-skill…'
-                    : 'Tanyakan panduan Co-Pilot AR, atau /nama-skill…'
+                    ? 'Perintahkan GhostOS, /mesh <misi Android>, atau /nama-skill…'
+                    : 'Tanyakan panduan Co-Pilot AR, /mesh, atau /nama-skill…'
                 }
                 className="hud-no-drag flex-1 min-w-0 bg-transparent text-[14.5px] font-normal text-ink-primary placeholder:text-ink-muted focus:outline-none tracking-[-0.012em]"
               />
@@ -437,27 +490,47 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               </div>
             )}
 
-            {/* Slash-command `/nama-skill` autocomplete suggestions */}
+            {/* Slash-command `/mesh` & `/nama-skill` autocomplete suggestions */}
             {slashQuery !== null && activeDrawer === 'none' && (
               <div className="mt-2 rounded-[7px] bg-obsidian-900 border border-cyanice/45 overflow-hidden animate-card-reveal">
                 <div className="flex items-center justify-between px-2.5 py-1 border-b border-obsidian-700/80 text-[9px] font-mono uppercase tracking-[0.1em] text-ink-muted">
-                  <span>Semantic Skills (0-token replay)</span>
+                  <span>Slash Commands · /mesh &amp; Semantic Skills</span>
                   <span>Tab autocomplete · Enter run</span>
                 </div>
-                {matchingSkills.length === 0 ? (
-                  <div className="flex items-center justify-between px-2.5 py-2 text-[10px] font-mono text-ink-muted">
-                    <span>Tidak ada skill cocok dengan &ldquo;/{slashQuery}&rdquo;.</span>
+                <div className="divide-y divide-obsidian-700/60">
+                  {showMeshSlashHint && (
                     <button
                       type="button"
-                      onClick={() => onDrawerChange('skills')}
-                      className="text-cyanice-text hover:underline"
+                      onClick={() => onPromptChange('/mesh ')}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-obsidian-850 transition-colors"
                     >
-                      + Rekam skill
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-[10.5px] font-semibold text-cyanice-text shrink-0">
+                          /mesh
+                        </span>
+                        <span className="text-[11px] text-ink-primary truncate">
+                          Cross-Device AI Mesh (Windows ↔ Android DroidPilot)
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[9.5px] font-mono text-ink-muted shrink-0">
+                        <span>{mesh.connected ? `${meshSkillCount} skills` : 'pair'}</span>
+                        <Smartphone className="w-2.5 h-2.5 text-cyanice-text" />
+                      </span>
                     </button>
-                  </div>
-                ) : (
-                  <div className="divide-y divide-obsidian-700/60">
-                    {matchingSkills.map((sk) => (
+                  )}
+                  {matchingSkills.length === 0 && !showMeshSlashHint ? (
+                    <div className="flex items-center justify-between px-2.5 py-2 text-[10px] font-mono text-ink-muted">
+                      <span>Tidak ada skill cocok dengan &ldquo;/{slashQuery}&rdquo;.</span>
+                      <button
+                        type="button"
+                        onClick={() => onDrawerChange('skills')}
+                        className="text-cyanice-text hover:underline"
+                      >
+                        + Rekam skill
+                      </button>
+                    </div>
+                  ) : (
+                    matchingSkills.map((sk) => (
                       <button
                         key={sk.slug}
                         type="button"
@@ -476,9 +549,9 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                           <Play className="w-2.5 h-2.5 text-cyanice-text" />
                         </span>
                       </button>
-                    ))}
-                  </div>
-                )}
+                    ))
+                  )}
+                </div>
               </div>
             )}
 
@@ -490,7 +563,67 @@ export const CommandBar: React.FC<CommandBarProps> = ({
                   : 'Click-through AR overlay · 0 auto-clicks'}
               </span>
             </div>
+
+            {/* Android Mesh Status Pill Strip (Synced across Obsidian / Carbon / Alabaster) */}
+            <div className="mt-2.5 flex items-center justify-between gap-2 rounded-[7px] bg-obsidian-900 border border-obsidian-700 px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => toggleDrawer('mesh')}
+                className="hud-no-drag flex items-center gap-2 min-w-0 text-left group"
+              >
+                <span
+                  className={[
+                    'h-2 w-2 rounded-full shrink-0',
+                    mesh.pending_safety
+                      ? 'bg-amberwarn-solid animate-pulse-subtle'
+                      : mesh.connected
+                        ? 'bg-verified'
+                        : 'bg-ink-muted',
+                  ].join(' ')}
+                />
+                <Smartphone
+                  className={[
+                    'w-3.5 h-3.5 shrink-0',
+                    mesh.connected ? 'text-verified' : 'text-ink-muted group-hover:text-cyanice-text',
+                  ].join(' ')}
+                />
+                <span className="text-[10.5px] font-mono font-medium text-ink-primary truncate">
+                  {meshStatusLabel}
+                </span>
+                {mesh.simulated && mesh.connected && (
+                  <span className="rounded px-1 py-px text-[8.5px] font-mono uppercase bg-cyanice-soft text-cyanice-text border border-cyanice/35 shrink-0">
+                    SIM
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleDrawer('mesh')}
+                className="hud-no-drag shrink-0 rounded-[5px] px-2 py-0.5 text-[9.5px] font-mono font-semibold bg-obsidian-950 border border-obsidian-700 text-cyanice-text hover:border-cyanice transition-colors"
+              >
+                {meshOpen ? 'Close' : mesh.connected ? 'Mesh Panel' : 'Pair / Simulate'}
+              </button>
+            </div>
           </div>
+
+          {/* Remote Android Safety Gate Card when triggered while Windows is idle */}
+          {mesh.pending_safety && (
+            <div className="mx-4 mb-3">
+              <RemoteSafetyGateCard
+                event={mesh.pending_safety}
+                deviceModel={mesh.device_model}
+                onDecision={onMeshSafetyDecision}
+              />
+            </div>
+          )}
+
+          {/* Last Cross-Device Handoff & MESH_ARTIFACT Preview */}
+          {activeDrawer === 'none' && mesh.last_artifact && !mesh.pending_safety && (
+            <div className="mx-4 mb-3">
+              <MeshHandoffBanner mesh={mesh} compact />
+            </div>
+          )}
 
           {/* Transient error banner */}
           {errorToast && (
@@ -623,6 +756,19 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           )}
 
           {/* Inline Expandable Drawers */}
+          {meshOpen && (
+            <AndroidMeshPanel
+              apiUrl={apiUrl}
+              backendPort={backendPort}
+              mesh={mesh}
+              mode={mode}
+              disabled={state.active}
+              onMeshUpdated={onMeshUpdated}
+              onRefreshMesh={onRefreshMesh}
+              onClose={() => onDrawerChange('none')}
+            />
+          )}
+
           {settingsOpen && (
             <SettingsPanel
               apiUrl={apiUrl}

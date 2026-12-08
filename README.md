@@ -14,7 +14,8 @@
   </a>
   <img src="https://img.shields.io/badge/python-3.11%2B-38BDF8?style=flat&amp;labelColor=0B0D11" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/electron-react%20%2B%20ts-38BDF8?style=flat&amp;labelColor=0B0D11" alt="Electron React TypeScript" />
-  <img src="https://img.shields.io/badge/tests-139%20passed-10B981?style=flat&amp;labelColor=0B0D11" alt="139 Pytest Passed" />
+  <img src="https://img.shields.io/badge/tests-161%20passed-10B981?style=flat&amp;labelColor=0B0D11" alt="161 Pytest Passed" />
+  <img src="https://img.shields.io/badge/mesh-DroidPilot%20v3.1-38BDF8?style=flat&amp;labelColor=0B0D11" alt="DroidPilot Mesh Protocol v3.1" />
   <img src="https://img.shields.io/badge/bind-127.0.0.1%20only-10B981?style=flat&amp;labelColor=0B0D11" alt="Local-Only Loopback" />
   <img src="https://img.shields.io/badge/safety-HITL%20Gate-F59E0B?style=flat&amp;labelColor=0B0D11" alt="Human-in-the-Loop Safety Gate" />
 </p>
@@ -48,6 +49,7 @@ Instead of blindly streaming raw full-screen screenshots to cloud models on ever
   1. **`Stealth Obsidian`** — Default `#0B0D11` matte dark + Ice Cyan `#38BDF8`
   2. **`Carbon Motorsport`** — Matte graphite `#0E1014` + Electric Blue `#2563EB` + Crimson `#E11D48` dual-segment hairline
   3. **`Alabaster Daylight`** — Precision light `#F6F7F9` + high-contrast graphite ink + `#0284C7` cerulean
+- **Cross-Device Autonomous AI Mesh (`GhostOS ↔ DroidPilot v3.1`)** — Live loopback WebSocket bridge (`ws://127.0.0.1:8765`), automatic cross-platform `adb forward`, `MeshCoordinator` sequential handoff (`Windows → Android → MESH_ARTIFACT → SharedMeshContext → Windows`), **Global `Esc` Dual-Device Kill Switch**, **Remote Android Safety Gate Mirroring** (`SAFETY_PAUSE` / `GUARDIAN_ALERT` → `APPROVE_SAFETY` / `STOP`), and built-in loopback `MockDroidPilotServer` simulation.
 
 ---
 
@@ -138,9 +140,10 @@ flowchart LR
     end
 
     subgraph API["FastAPI Local Runtime · 127.0.0.1 ONLY (ghost-os-backend.exe)"]
-        WS_HUD["/ws/hud\n(start_task · replan_task · safety_response)"]
-        WS_BR["/ws/bridge\n(DroidPilot Android Protocol)"]
-        REST["/health · /api/config · /api/ollama/{models,test}\n/api/skills/* · /api/sessions/* · /api/replan"]
+        WS_HUD["/ws/hud\n(start_task · replan_task · safety_response · mesh_status)"]
+        WS_BR["/ws/bridge + DroidPilotBridgeClient\n(DroidPilot Mesh Protocol v3.1)"]
+        MESH["MeshCoordinator\n(SharedMeshContext · Remote Safety Mirror · Dual Esc)"]
+        REST["/health · /api/config · /api/ollama/{models,test}\n/api/skills/* · /api/sessions/* · /api/mesh/*"]
     end
 
     subgraph CORE["Orchestrator Loop · AUTO_ACT & COPILOT_AR"]
@@ -169,13 +172,62 @@ flowchart LR
         VER -.->|snapshot timeline| HIST
     end
 
-    ANDROID["DroidPilot Android\n(Cross-Device Peer)"]
+    ANDROID["DroidPilot Android v3.1\n(Loopback adb forward · 192-bit Token)"]
 
     SC -.->|Spawn & Lifecycle| API
     W1 <-->|Local WebSocket & REST| API
     API <--> CORE
-    WS_BR <-->|Paired Handshake + Sub-Tasks| ANDROID
+    MESH <--> CORE
+    WS_BR <-->|PING_MESH · RUN_SKILL · START_MISSION · MESH_ARTIFACT| ANDROID
 ```
+
+---
+
+## Cross-Device Autonomous AI Mesh (`GhostOS ↔ DroidPilot`)
+
+GhostOS integrates directly with [**DroidPilot Cross-Device Mesh Protocol v3.1**](https://github.com/aldxynnn/DroidPilot) to orchestrate autonomous end-to-end workflows spanning **Windows Desktop (GhostOS)** and **Android (DroidPilot)** over a strictly loopback-only (`127.0.0.1`) authenticated tunnel.
+
+### How Cross-Device Handoff Works
+
+1. **Dispatch (`Windows → Android`)**: Trigger `/mesh <goal>` (or natural Android-intent commands via `Alt+Space` / `Alt+V`). `MeshCoordinator` decomposes the instruction into an Android step (`RUN_SKILL` or `START_MISSION` in `AUTO_ACT` / `COPILOT_GUIDE` / `RESEARCH_COMPARE` mode) and a Windows continuation template.
+2. **Artifact Bridge (`MESH_ARTIFACT → SharedMeshContext`)**: When DroidPilot completes its Android task, it emits `MESH_ARTIFACT` containing `summary` and `structuredPayloadJson`. GhostOS populates `SharedMeshContext` variables — `{{android_result}}`, `{{android_top_pick}}`, and `{{android_json}}`.
+3. **Desktop Continuation (`Android → Windows`)**: GhostOS renders the Windows step with Android's findings and executes it locally via **Windows UIA + Ghost Cursor**, while surfacing live `Windows → Android → Windows` handoff telemetry and a compact `MESH_ARTIFACT` preview in the HUD.
+
+### 3-Step Pairing Guide (`adb forward` + 192-bit Token + `/mesh`)
+
+1. **Establish the Loopback ADB Tunnel**
+   ```powershell
+   adb forward tcp:8765 tcp:8765
+   # Tip: If GhostOS backend already occupies local port 8765, forward local 8766 -> Android 8765:
+   # adb forward tcp:8766 tcp:8765
+   ```
+   Or skip the terminal completely and click **Auto ADB Forward & Connect** inside the HUD's **Android Mesh** panel (`setup_adb_forward` safely locates `adb` on Windows and Linux without `shell=True`).
+2. **Pair with the 192-bit DroidPilot Token**
+   - Open the **Android Mesh** pill in the GhostOS Command Bar (`Alt+Space`), verify the loopback port (`127.0.0.1:8765` or `8766`), paste the **192-bit pairing token** from DroidPilot, and connect.
+   - GhostOS sends `PING_MESH`, validates `MESH_HANDSHAKE` (`protocolVersion: "3.1"`), and lists all synced Android `availableSkills` (`Android Mesh: Online (<deviceModel> • N Skills)`).
+   - *No Emulator handy?* Click **Run Mesh Simulation** to launch an embedded loopback `MockDroidPilotServer` over real WebSockets with a freshly generated 192-bit token.
+3. **Run Cross-Device Missions with `/mesh`**
+   ```text
+   /mesh Compare top NVMe SSD 1TB prices on Android -> Open Notepad and write {{android_top_pick}}
+   /mesh skill:42 SSD NVMe 1TB -> Open Notepad and record {{android_result}}
+   ```
+
+### Dual-Device Safety Guarantees
+
+- **Global `Esc` Kill Switch (`Windows + Android`)**: Pressing `Esc` anywhere in GhostOS immediately halts Windows automation **and** dispatches an instant `STOP` command to DroidPilot whenever paired.
+- **Remote Android Safety Gate Mirroring**: Whenever DroidPilot emits `SAFETY_PAUSE` or `GUARDIAN_ALERT` before a sensitive Android action (checkout, payment, send, delete), GhostOS mirrors an amber **Remote Android Safety Gate Card** directly on your Windows screen so you can click **Approve (`APPROVE_SAFETY`)** or **Cancel (`STOP`)** without ever bypassing `SafetyGuard`.
+- **Loopback & Token Isolation**: `validate_droidpilot_endpoint()` strictly rejects non-loopback hosts (`0.0.0.0`, LAN IPs, public domains) and non-`ws://` schemes. The 192-bit pairing token is held in `SecretStr`, registered with `SecretRedactingFilter`, and never written to logs or API status responses.
+
+### Cross-Device Mesh API Endpoints
+
+| Endpoint | Purpose |
+| :--- | :--- |
+| `GET /api/mesh/status` | Live connection telemetry, `deviceModel`, `protocolVersion`, handoff stage, `last_artifact`, and `pending_safety` |
+| `GET /api/mesh/skills` | Synced Android `availableSkills` published during `MESH_HANDSHAKE` |
+| `POST /api/mesh/adb-forward` | Cross-platform `adb forward tcp:<port> tcp:<remote_port>` with structured error diagnostics |
+| `POST /api/mesh/connect` / `/disconnect` | Pair over loopback `ws://127.0.0.1:<port>` (with optional auto ADB forward) or tear down cleanly |
+| `POST /api/mesh/run` / `/simulate` | Execute a live cross-device mission or deterministic loopback `MockDroidPilotServer` simulation |
+| `POST /api/mesh/safety` / `/stop` | Mirror `APPROVE_SAFETY` / `STOP` decisions and trigger dual-device emergency stop |
 
 ---
 
@@ -192,7 +244,7 @@ flowchart LR
 | **Multi-Theme UI** | 3 Synced Precision Themes | Instant, persistent **Stealth Obsidian**, **Carbon Motorsport**, and **Alabaster Daylight** themes synced across Window 1 (HUD) & Window 2 (AR Overlay) with bundled `Inter Variable` + `JetBrains Mono Variable`, verified at **100%, 125%, and 150% DPI scaling**. |
 | **Zero-Token Engine** | `recovery/` | **Start-State Normalizer** focuses/opens target apps locally (EN + ID aliases); **Local Popup Interceptor** dismisses benign clutter while vetoing sensitive dialogs; **ActionVerifier** runs semantic diffs, cycle detection, and selective recovery. |
 | **One-Click Packaging** | PyInstaller + `electron-builder` | Standalone `ghost-os-backend.exe` bundled via `extraResources` into `GhostOS-2.0.0-win-x64.exe` (portable) and `GhostOS-2.0.0-Setup-x64.exe` (NSIS installer). |
-| **Cross-Device Ready** | `DroidPilotBridgeRouter` | Strictly validated WebSocket schema (`/ws/bridge`) supporting handshake auth, heartbeats, replay-protected sub-task dispatch/progress/result/cancel, and sensitive handoff blocking. |
+| **Cross-Device Mesh** | `DroidPilotBridgeClient` + `MeshCoordinator` | Live DroidPilot v3.1 loopback WebSocket client, cross-platform `adb forward`, `SharedMeshContext` (`{{android_result}}`, `{{android_top_pick}}`, `{{android_json}}`), dual-device `Esc` kill switch, Remote Android Safety Gate Mirroring, and deterministic `MockDroidPilotServer` simulation. |
 
 ---
 
@@ -216,8 +268,9 @@ ghost-os/
 │   ├── packaging/                    # PyInstaller spec, sidecar entry, v2.0.0 version info
 │   ├── pyproject.toml
 │   ├── src/ghost_os/
-│   │   ├── api/server.py             # Local-only FastAPI + WS + /api/{ollama,skills,sessions,replan}
-│   │   ├── bridge/                   # droidpilot_bridge.py cross-device protocol
+│   │   ├── api/server.py             # Local-only FastAPI + WS + /api/{ollama,skills,sessions,replan,mesh}
+│   │   ├── bridge/                   # droidpilot_bridge.py (v3.1 live WS client, adb forward, MockDroidPilotServer)
+│   │   ├── mesh/                     # mesh_coordinator.py (Windows <-> Android handoff, SharedContext, dual Esc)
 │   │   ├── executor/                 # action_executor.py (bounds-checked input + shell guard)
 │   │   ├── observer/                 # uia_observer.py, compact_serializer.py, vision_capture.py
 │   │   ├── orchestrator/             # agent_orchestrator.py (AUTO_ACT, COPILOT_AR, skill replay, replan)
@@ -230,7 +283,7 @@ ghost-os/
 │   │   ├── config.py                 # Loopback enforcement, IPv4 Ollama default, SecretStr
 │   │   ├── logging_utils.py          # Automatic credential redaction filter
 │   │   └── schemas.py                # Strict Pydantic v2 contracts
-│   └── tests/                        # 139 pytest unit & integration tests
+│   └── tests/                        # 161 pytest unit & integration tests (incl. Mesh v3.1 suite)
 └── desktop-hud/                      # Electron + React + TypeScript + Vite + Tailwind CSS
     ├── assets/                       # Multi-resolution Stealth Obsidian icon.ico & icon.png
     ├── electron/                     # main.ts (IPC, Alt+V, theme sync, DPI), preload.ts, sidecar.ts
@@ -238,7 +291,8 @@ ghost-os/
     ├── index.html                    # Window 1: Floating Command Bar & Dynamic Status Pill
     ├── overlay.html                  # Window 2: Full-Screen Click-Through AR & Ghost Cursor Overlay
     └── src/
-        ├── components/               # CommandBar, DynamicPill, ArOverlayCanvas, SkillsDrawer,
+        ├── components/               # CommandBar, DynamicPill, ArOverlayCanvas, AndroidMeshPanel,
+        │                             # MeshHandoffBanner, RemoteSafetyGateCard, SkillsDrawer,
         │                             # TimeTravelDrawer, SettingsPanel, SafetyGateCard, FirstRunSetup
         ├── lib/                      # wsClient.ts, themes.ts, useVoiceCommand.ts
         ├── types/protocol.ts         # TypeScript mirrors of backend Pydantic schemas
@@ -291,10 +345,10 @@ Try the built-in **Quick Presets**, **Skills Recorder**, **Time-Travel Replay**,
 | :--- | :--- | :--- |
 | **`Alt + Space`** | Global | Toggle centered Spotlight Command Bar (`Ctrl+Shift+Space` fallback if taken) |
 | **`Alt + V`** | Global | Start/stop **Voice Command** (Command Bar) or **Mid-Flight Voice Interrupt / Replan** (Dynamic Pill) |
-| **`/`** | Command Bar | Open inline **Semantic Skill** autocomplete (`/nama-skill [args]`) |
-| **`Tab`** | Command Bar | Autocomplete top `/skill` suggestion, or switch between `Auto-Act` and `Co-Pilot AR` |
-| **`Enter`** | Command Bar | Execute command, replay `/skill`, or send mid-flight replan directive |
-| **`Esc`** | **Global while running** | **Emergency Kill Switch** — instantly aborts execution & clears pending approvals |
+| **`/`** | Command Bar | Open inline `/mesh` & **Semantic Skill** autocomplete (`/mesh <goal>`, `/nama-skill [args]`) |
+| **`Tab`** | Command Bar | Autocomplete top `/mesh` or `/skill` suggestion, or switch between `Auto-Act` and `Co-Pilot AR` |
+| **`Enter`** | Command Bar | Execute command, cross-device `/mesh` mission, replay `/skill`, or send mid-flight replan directive |
+| **`Esc`** | **Global while running** | **Dual-Device Emergency Kill Switch** — instantly aborts Windows execution & sends `STOP` to DroidPilot |
 
 ---
 
@@ -331,7 +385,7 @@ Switch providers live inside **First-Run Quick Setup** or **Settings** (or via `
 ## Development & Verification
 
 ```powershell
-# Backend lint + unit tests (139 tests)
+# Backend lint + unit tests (161 tests)
 backend\.venv\Scripts\python -m ruff check backend\src backend\tests
 backend\.venv\Scripts\python -m pytest backend\tests -v
 

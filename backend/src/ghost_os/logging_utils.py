@@ -11,6 +11,14 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bAIza[0-9A-Za-z\-_]{20,}\b"),
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{16,}\b"),
     re.compile(
+        r"(X-DroidPilot-Token\s*:\s*)([^\s,;]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"([?&]token=)([^&#\s]+)",
+        re.IGNORECASE,
+    ),
+    re.compile(
         r"((?:api[_-]?key|token|secret|password)\s*[=:]\s*['\"]?)([^'\"\s,&;]{6,})",
         re.IGNORECASE,
     ),

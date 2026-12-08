@@ -12,18 +12,22 @@ import {
   Zap,
 } from 'lucide-react';
 import { GhostMark } from '@/components/GhostMark';
+import { MeshHandoffBanner } from '@/components/MeshHandoffBanner';
+import { RemoteSafetyGateCard } from '@/components/RemoteSafetyGateCard';
 import { SafetyGateCard } from '@/components/SafetyGateCard';
 import { StepTraceDrawer } from '@/components/StepTraceDrawer';
 import { useVoiceCommand } from '@/lib/useVoiceCommand';
 import {
   PHASE_LABELS,
   type AgentPhase,
+  type MeshStatusPayload,
   type StateEventMessage,
   type StepTraceEntry,
 } from '@/types/protocol';
 
 interface DynamicPillProps {
   state: StateEventMessage;
+  mesh: MeshStatusPayload;
   trace: StepTraceEntry[];
   traceOpen: boolean;
   onToggleTrace: () => void;
@@ -32,6 +36,7 @@ interface DynamicPillProps {
   onReplan: (instruction: string, source: 'voice' | 'text') => void;
   onEmergencyStop: () => void;
   onSafetyDecision: (confirmationId: string, decision: 'approve' | 'reject') => void;
+  onMeshSafetyDecision: (decision: 'approve' | 'reject', confirmationId?: string) => void;
   onCopilotAdvance: (action: 'next' | 'skip' | 'complete') => void;
   voiceTrigger: number;
 }
@@ -83,6 +88,7 @@ function phaseAccent(phase: AgentPhase): {
 
 export const DynamicPill: React.FC<DynamicPillProps> = ({
   state,
+  mesh,
   trace,
   traceOpen,
   onToggleTrace,
@@ -91,6 +97,7 @@ export const DynamicPill: React.FC<DynamicPillProps> = ({
   onReplan,
   onEmergencyStop,
   onSafetyDecision,
+  onMeshSafetyDecision,
   onCopilotAdvance,
   voiceTrigger,
 }) => {
@@ -131,14 +138,19 @@ export const DynamicPill: React.FC<DynamicPillProps> = ({
     }
   }, [voiceTrigger, voice]);
 
-  const accent = phaseAccent(state.phase);
+  const isRemoteSafety = mesh.pending_safety !== null;
+  const effectivePhase: AgentPhase = isRemoteSafety ? 'SAFETY_PAUSE' : state.phase;
+  const accent = phaseAccent(effectivePhase);
   const isSafety = state.phase === 'SAFETY_PAUSE' && state.safety_prompt !== null;
+  const anySafety = isSafety || isRemoteSafety;
+  const showMeshHandoff = mesh.active || (mesh.connected && mesh.handoff_stage !== 'idle');
   const isGuiding = state.mode === 'COPILOT_AR' && state.phase === 'GUIDING';
   const isBusyMotion =
-    state.phase === 'OBSERVING' ||
-    state.phase === 'AI_PLANNING' ||
-    state.phase === 'FAST_LOCAL' ||
-    state.phase === 'ACTING';
+    !isRemoteSafety &&
+    (state.phase === 'OBSERVING' ||
+      state.phase === 'AI_PLANNING' ||
+      state.phase === 'FAST_LOCAL' ||
+      state.phase === 'ACTING');
 
   const progressPct =
     state.max_steps > 0 ? Math.min(100, Math.max(8, (state.step / state.max_steps) * 100)) : 0;
@@ -149,13 +161,13 @@ export const DynamicPill: React.FC<DynamicPillProps> = ({
       <div
         className={[
           'hud-drag relative h-[48px] w-full rounded-[10px] obsidian-pill overflow-hidden flex items-center gap-2 px-3 transition-colors duration-200',
-          isSafety ? 'border-amberwarn/65' : 'border-obsidian-700',
+          anySafety ? 'border-amberwarn/65' : 'border-obsidian-700',
         ].join(' ')}
       >
         {/* Top precision step-progress hairline + subtle active scanning bar */}
         <div className="absolute inset-x-0 top-0 h-[2px] bg-obsidian-800 overflow-hidden">
           <div
-            style={{ width: isSafety ? '100%' : `${progressPct}%` }}
+            style={{ width: anySafety ? '100%' : `${progressPct}%` }}
             className={`h-full ${accent.bar} opacity-50 transition-all duration-300 ease-out`}
           />
           {isBusyMotion && (
@@ -170,12 +182,12 @@ export const DynamicPill: React.FC<DynamicPillProps> = ({
             className={`inline-flex items-center gap-1.5 rounded-[5px] border px-2 py-[3px] transition-colors duration-150 ${accent.chipBorder}`}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full shrink-0 ${accent.dot} ${isBusyMotion || isSafety ? 'animate-pulse-subtle' : ''}`}
+              className={`h-1.5 w-1.5 rounded-full shrink-0 ${accent.dot} ${isBusyMotion || anySafety ? 'animate-pulse-subtle' : ''}`}
             />
             <span
               className={`text-[10px] font-mono font-semibold uppercase tracking-[0.09em] whitespace-nowrap ${accent.text}`}
             >
-              {PHASE_LABELS[state.phase]}
+              {PHASE_LABELS[effectivePhase]}
             </span>
           </div>
         </div>
@@ -363,13 +375,25 @@ export const DynamicPill: React.FC<DynamicPillProps> = ({
         </form>
       )}
 
-      {/* Conditional Safety Gate Confirmation Card */}
+      {/* Cross-Device Handoff Indicator (Windows -> Android -> Windows) */}
+      {showMeshHandoff && <MeshHandoffBanner mesh={mesh} />}
+
+      {/* Conditional Local Windows Safety Gate Confirmation Card */}
       {isSafety && state.safety_prompt && (
         <SafetyGateCard prompt={state.safety_prompt} onDecision={onSafetyDecision} />
       )}
 
+      {/* Conditional Remote Android Safety Gate Card (Mirrored from DroidPilot) */}
+      {isRemoteSafety && mesh.pending_safety && (
+        <RemoteSafetyGateCard
+          event={mesh.pending_safety}
+          deviceModel={mesh.device_model}
+          onDecision={onMeshSafetyDecision}
+        />
+      )}
+
       {/* Optional Collapsible Live Execution Trace */}
-      {!isSafety && traceOpen && <StepTraceDrawer entries={trace} />}
+      {!anySafety && traceOpen && <StepTraceDrawer entries={trace} />}
     </div>
   );
 };

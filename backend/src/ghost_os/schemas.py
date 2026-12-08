@@ -324,7 +324,9 @@ class StepTraceEntry(BaseModel):
     phase: AgentPhase
     title: str
     detail: str = ""
-    source: Literal["system", "local", "llm", "mock", "safety", "user", "skill"] = "system"
+    source: Literal[
+        "system", "local", "llm", "mock", "safety", "user", "skill", "mesh"
+    ] = "system"
     tokens_used: int = 0
     tokens_saved_estimate: int = 0
     verified: bool | None = None
@@ -431,6 +433,14 @@ class UpdateConfigMessage(BaseModel):
     dry_run: bool | None = None
 
 
+class MeshSafetyResponseMessage(BaseModel):
+    """Mirror an explicit Approve/Reject decision from Windows HUD to DroidPilot Android."""
+
+    type: Literal["mesh_safety_response"]
+    decision: Literal["approve", "reject"]
+    confirmation_id: str | None = Field(default=None, max_length=64)
+
+
 class PingMessage(BaseModel):
     type: Literal["ping"]
     ts: float | None = None
@@ -443,6 +453,7 @@ class RequestStateMessage(BaseModel):
 HudInboundMessage = Annotated[
     StartTaskMessage
     | SafetyResponseMessage
+    | MeshSafetyResponseMessage
     | CopilotAdvanceMessage
     | EmergencyStopMessage
     | ReplanTaskMessage

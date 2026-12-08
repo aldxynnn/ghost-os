@@ -41,7 +41,9 @@ export type HudLayoutMode =
   | 'command_settings'
   | 'command_skills'
   | 'command_history'
+  | 'command_mesh'
   | 'pill'
+  | 'pill_mesh'
   | 'pill_trace'
   | 'pill_interrupt'
   | 'pill_safety';
@@ -297,6 +299,107 @@ export interface SessionRecord {
   recorded_skill_steps: SkillStep[];
 }
 
+// ── Cross-Device Android Mesh (DroidPilot v3.1) ─────────────────────────────
+
+export type MeshHandoffStage =
+  | 'idle'
+  | 'windows_dispatch'
+  | 'android_running'
+  | 'android_safety_pause'
+  | 'handoff_to_windows'
+  | 'windows_running'
+  | 'completed'
+  | 'stopped'
+  | 'failed';
+
+export interface DroidPilotSkillSpec {
+  id: number;
+  name: string;
+  parameterKeys: string[];
+  description?: string;
+}
+
+export interface MeshArtifactPayload {
+  correlationId: string;
+  sourceDevice: string;
+  mode: 'SKILL_REPLAY' | 'AUTO_ACT' | 'COPILOT_GUIDE' | 'RESEARCH_COMPARE';
+  status: 'SUCCESS' | 'CANCELLED' | 'FAILED';
+  summary: string;
+  structuredPayloadJson: string;
+  timestampMs: number;
+}
+
+export interface RemoteSafetyEvent {
+  event_type: 'SAFETY_PAUSE' | 'GUARDIAN_ALERT';
+  correlation_id: string;
+  confirmation_id: string;
+  risk_level: string;
+  title: string;
+  reason: string;
+  action_summary: string;
+  package_name: string;
+  target_label: string;
+  requires_approval: boolean;
+  timestamp: string;
+}
+
+export interface MeshStepStatus {
+  device: 'android' | 'windows';
+  label: string;
+  action: string;
+  goal: string;
+  status: 'pending' | 'running' | 'safety_pause' | 'completed' | 'cancelled' | 'failed';
+  detail: string;
+}
+
+export interface SharedMeshContextPublic {
+  correlation_id: string;
+  android_result: string;
+  android_top_pick: string;
+  android_json: string;
+  android_status: string;
+  android_mode: string;
+}
+
+export interface MeshStatusPayload {
+  type?: 'mesh_status';
+  connected: boolean;
+  simulated: boolean;
+  host: string;
+  port: number;
+  endpoint: string;
+  has_token: boolean;
+  protocol_version: string;
+  device: string;
+  device_model: string;
+  app_version: string;
+  accessibility_ready: boolean;
+  guardian_enabled: boolean;
+  available_skills: DroidPilotSkillSpec[];
+  active: boolean;
+  correlation_id: string | null;
+  handoff_stage: MeshHandoffStage;
+  active_device: 'windows' | 'android' | null;
+  status_text: string;
+  steps: MeshStepStatus[];
+  pending_safety: RemoteSafetyEvent | null;
+  last_artifact: MeshArtifactPayload | null;
+  shared_context: SharedMeshContextPublic | null;
+  last_error: string | null;
+  timestamp: string;
+}
+
+export interface AdbForwardResponse {
+  ok: boolean;
+  port: number;
+  remote_port: number;
+  command: string;
+  stdout: string;
+  stderr: string;
+  error_code: string | null;
+  message: string;
+}
+
 // ── WebSocket Events ─────────────────────────────────────────────────────────
 
 export interface StepTraceEntry {
@@ -304,7 +407,7 @@ export interface StepTraceEntry {
   phase: AgentPhase;
   title: string;
   detail: string;
-  source: 'system' | 'local' | 'llm' | 'mock' | 'safety' | 'user' | 'skill';
+  source: 'system' | 'local' | 'llm' | 'mock' | 'safety' | 'user' | 'skill' | 'mesh';
   tokens_used: number;
   tokens_saved_estimate: number;
   verified: boolean | null;
@@ -350,11 +453,16 @@ export interface PongEventMessage {
   server_ts: string;
 }
 
+export interface MeshStatusEventMessage extends MeshStatusPayload {
+  type: 'mesh_status';
+}
+
 export type ServerWsMessage =
   | StateEventMessage
   | TraceEventMessage
   | ErrorEventMessage
-  | PongEventMessage;
+  | PongEventMessage
+  | MeshStatusEventMessage;
 
 export interface ConfigUpdatePayload {
   provider?: ProviderName;
@@ -374,6 +482,7 @@ export type ClientWsMessage =
   | { type: 'start_task'; prompt: string; mode: AgentMode; max_steps?: number }
   | { type: 'replan_task'; instruction: string; source?: 'voice' | 'text' }
   | { type: 'safety_response'; confirmation_id: string; decision: 'approve' | 'reject' }
+  | { type: 'mesh_safety_response'; decision: 'approve' | 'reject'; confirmation_id?: string }
   | { type: 'copilot_advance'; action: 'next' | 'skip' | 'complete' }
   | { type: 'emergency_stop'; reason?: string }
   | ({ type: 'update_config' } & ConfigUpdatePayload)
