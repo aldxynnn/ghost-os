@@ -37,6 +37,8 @@ def run_self_check() -> int:
         "mss",
         "websockets",
         "ghost_os.api.server",
+        "ghost_os.bridge",
+        "ghost_os.mesh",
         "ghost_os.skills",
         "ghost_os.history",
     ]

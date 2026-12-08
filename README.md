@@ -3,8 +3,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aldxynnn/ghost-os/releases/tag/v2.0.0">
-    <img src="https://img.shields.io/badge/release-v2.0.0-38BDF8?style=flat&amp;labelColor=0B0D11" alt="Release v2.0.0" />
+  <a href="https://github.com/aldxynnn/ghost-os/releases/tag/v2.5.0">
+    <img src="https://img.shields.io/badge/release-v2.5.0-38BDF8?style=flat&amp;labelColor=0B0D11" alt="Release v2.5.0" />
   </a>
   <a href="https://github.com/aldxynnn/ghost-os/actions/workflows/ci.yml">
     <img src="https://github.com/aldxynnn/ghost-os/actions/workflows/ci.yml/badge.svg" alt="CI Status" />
@@ -21,24 +21,24 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/aldxynnn/ghost-os/releases/download/v2.0.0/GhostOS-2.0.0-win-x64.exe">
-    <img src="https://img.shields.io/badge/Download_Windows_x64-GhostOS--2.0.0--win--x64.exe-38BDF8?style=for-the-badge&amp;logo=windows11&amp;logoColor=0B0D11&amp;labelColor=141821" alt="Download GhostOS v2.0.0 Portable for Windows x64" />
+  <a href="https://github.com/aldxynnn/ghost-os/releases/download/v2.5.0/GhostOS-2.5.0-win-x64.exe">
+    <img src="https://img.shields.io/badge/Download_Windows_x64-GhostOS--2.5.0--win--x64.exe-38BDF8?style=for-the-badge&amp;logo=windows11&amp;logoColor=0B0D11&amp;labelColor=141821" alt="Download GhostOS v2.5.0 Portable for Windows x64" />
   </a>
   &nbsp;
-  <a href="https://github.com/aldxynnn/ghost-os/releases/tag/v2.0.0">
-    <img src="https://img.shields.io/badge/Installer_%26_SHA256SUMS-GitHub_Releases-9CA8BC?style=for-the-badge&amp;logo=github&amp;logoColor=F1F5F9&amp;labelColor=141821" alt="View GitHub Release v2.0.0" />
+  <a href="https://github.com/aldxynnn/ghost-os/releases/tag/v2.5.0">
+    <img src="https://img.shields.io/badge/Installer_%26_SHA256SUMS-GitHub_Releases-9CA8BC?style=for-the-badge&amp;logo=github&amp;logoColor=F1F5F9&amp;labelColor=141821" alt="View GitHub Release v2.5.0" />
   </a>
 </p>
 
 ---
 
-**GhostOS v2.0.0** is a local-first **Autonomous Windows OS Operator & Visual Co-Pilot** engineered for deterministic reliability, zero-token skill automation, real-time voice steering, and strict Human-in-the-Loop safety.
+**GhostOS v2.5.0** is a local-first **Autonomous Windows OS Operator & Visual Co-Pilot** with **Cross-Device Autonomous AI Mesh (`GhostOS ↔ DroidPilot v3.1`)**, engineered for deterministic reliability, zero-token skill automation, real-time voice steering, and strict Human-in-the-Loop safety.
 
 Instead of blindly streaming raw full-screen screenshots to cloud models on every click, GhostOS reads the live **Windows UI Automation (UIA)** Accessibility Tree, compresses it into a deterministic token-lean JSON representation, replays recorded **Semantic Skills (`/nama-skill`)** at **zero LLM tokens**, resolves local **Ollama** over hardened IPv4 (`127.0.0.1:11434/v1`) with actionable connection diagnostics, supports **Mid-Flight Voice Interrupt (`Alt+V`)** to steer active runs without restarting, pauses before every sensitive step via an amber **Safety Gate**, and renders **Ghost Cursor** vector telemetry across **3 synchronized precision instrument themes**.
 
 ---
 
-## What's New in `v2.0.0` (Flagship Release)
+## What's New in `v2.5.0` (Cross-Device Mesh)
 
 - **Hardened Ollama IPv4 (`127.0.0.1:11434/v1`) + Test Connection Diagnostics** — Eliminates Windows IPv6 `::1` `localhost` resolution failures across backend & HUD. Includes an actionable **Test Connection** panel (`POST /api/ollama/test`) distinguishing daemon offline (`connection_refused` + `localhost` IPv6 warning), timeout, missing models (`no_models_installed`), unpulled model (`model_not_pulled` with 1-click recommended switch), and embedding-only models, with latency readout.
 - **Semantic Skill Recorder & Replay (`ghost_os.skills`)** — Record workflows into human-readable JSON stored locally in `%APPDATA%\GhostOS\skills\` with UIA selector resolution (`automation_id` → `role+name` → `name` → fuzzy) and coordinate fallback. Supports `{{args}}` templates, automatic password field redaction, instant `/nama-skill` slash autocomplete in the Command Bar, and 1-click **Save Skill** from any past session — while **still enforcing SafetyGuard**.
@@ -114,14 +114,14 @@ Instead of blindly streaming raw full-screen screenshots to cloud models on ever
 
 ---
 
-## Download `v2.0.0` (Windows One-Click Executable)
+## Download `v2.5.0` (Windows One-Click Executable)
 
 No Python or Node.js installation required — the packaged release bundles the Electron **Desktop HUD** together with the standalone **PyInstaller `ghost-os-backend.exe` sidecar** (automatically started on launch and terminated cleanly on exit via signed local shutdown token + Win32 parent-PID watchdog).
 
-1. Open [**GitHub Releases · v2.0.0**](https://github.com/aldxynnn/ghost-os/releases/tag/v2.0.0).
+1. Open [**GitHub Releases · v2.5.0**](https://github.com/aldxynnn/ghost-os/releases/tag/v2.5.0).
 2. Download one of the Windows x64 binaries:
-   - **Portable (Single `.exe`, no install)**: [`GhostOS-2.0.0-win-x64.exe`](https://github.com/aldxynnn/ghost-os/releases/download/v2.0.0/GhostOS-2.0.0-win-x64.exe)
-   - **Installer (Start Menu & Desktop shortcuts)**: [`GhostOS-2.0.0-Setup-x64.exe`](https://github.com/aldxynnn/ghost-os/releases/download/v2.0.0/GhostOS-2.0.0-Setup-x64.exe) *(verify with `SHA256SUMS.txt` on the release page)*
+   - **Portable (Single `.exe`, no install)**: [`GhostOS-2.5.0-win-x64.exe`](https://github.com/aldxynnn/ghost-os/releases/download/v2.5.0/GhostOS-2.5.0-win-x64.exe)
+   - **Installer (Start Menu & Desktop shortcuts)**: [`GhostOS-2.5.0-Setup-x64.exe`](https://github.com/aldxynnn/ghost-os/releases/download/v2.5.0/GhostOS-2.5.0-Setup-x64.exe) *(verify with `SHA256SUMS.txt` on the release page)*
 3. Double-click to launch. On first run, **Quick Setup** lets you pick **Mock Demo** (offline, 0 quota), **Ollama Lokal** (`127.0.0.1:11434/v1` auto-detected), or **BYOK API Key** (Gemini / OpenAI) — or click **Skip**.
 
 > **Note on Windows SmartScreen**: Unsigned open-source binaries may trigger a SmartScreen warning on first run. Click **More info → Run anyway**, verify against `SHA256SUMS.txt`, or build from source in one command via `.\scripts\build-release.ps1`.
@@ -243,7 +243,7 @@ GhostOS integrates directly with [**DroidPilot Cross-Device Mesh Protocol v3.1**
 | **Voice & Replan** | `Alt+V` Mid-Flight Interrupt | Web Speech API (`id-ID` / `en-US`) + Web Audio RMS monitor / text fallback. Injects `replan_task` to steer active sessions (unblocking `GUIDING` and `SAFETY_PAUSE`) without restarting `run_id`. |
 | **Multi-Theme UI** | 3 Synced Precision Themes | Instant, persistent **Stealth Obsidian**, **Carbon Motorsport**, and **Alabaster Daylight** themes synced across Window 1 (HUD) & Window 2 (AR Overlay) with bundled `Inter Variable` + `JetBrains Mono Variable`, verified at **100%, 125%, and 150% DPI scaling**. |
 | **Zero-Token Engine** | `recovery/` | **Start-State Normalizer** focuses/opens target apps locally (EN + ID aliases); **Local Popup Interceptor** dismisses benign clutter while vetoing sensitive dialogs; **ActionVerifier** runs semantic diffs, cycle detection, and selective recovery. |
-| **One-Click Packaging** | PyInstaller + `electron-builder` | Standalone `ghost-os-backend.exe` bundled via `extraResources` into `GhostOS-2.0.0-win-x64.exe` (portable) and `GhostOS-2.0.0-Setup-x64.exe` (NSIS installer). |
+| **One-Click Packaging** | PyInstaller + `electron-builder` | Standalone `ghost-os-backend.exe` bundled via `extraResources` into `GhostOS-2.5.0-win-x64.exe` (portable) and `GhostOS-2.5.0-Setup-x64.exe` (NSIS installer). |
 | **Cross-Device Mesh** | `DroidPilotBridgeClient` + `MeshCoordinator` | Live DroidPilot v3.1 loopback WebSocket client, cross-platform `adb forward`, `SharedMeshContext` (`{{android_result}}`, `{{android_top_pick}}`, `{{android_json}}`), dual-device `Esc` kill switch, Remote Android Safety Gate Mirroring, and deterministic `MockDroidPilotServer` simulation. |
 
 ---
@@ -256,16 +256,16 @@ ghost-os/
 ├── .env.example                      # Safe environment template (127.0.0.1 defaults, no secrets)
 ├── LICENSE                           # MIT License
 ├── Makefile                          # Convenience targets
-├── package.json                      # Root monorepo & release scripts (v2.0.0)
+├── package.json                      # Root monorepo & release scripts (v2.5.0)
 ├── docs/
-│   ├── banner.svg                    # Stealth Obsidian v2.0.0 header banner
+│   ├── banner.svg                    # Stealth Obsidian v2.5.0 header banner
 │   └── screenshots/                  # HiDPI PNG showcase gallery (7 states, 1830×1140)
 ├── scripts/
 │   ├── setup.ps1                     # One-click Windows environment bootstrapper
 │   ├── dev.ps1                       # One-click concurrent launcher (backend + Electron HUD)
 │   └── build-release.ps1             # Full PyInstaller + electron-builder Windows release script
 ├── backend/                          # Python 3.11+ local runtime
-│   ├── packaging/                    # PyInstaller spec, sidecar entry, v2.0.0 version info
+│   ├── packaging/                    # PyInstaller spec, sidecar entry, v2.5.0 version info
 │   ├── pyproject.toml
 │   ├── src/ghost_os/
 │   │   ├── api/server.py             # Local-only FastAPI + WS + /api/{ollama,skills,sessions,replan,mesh}
@@ -336,7 +336,7 @@ Try the built-in **Quick Presets**, **Skills Recorder**, **Time-Travel Replay**,
 ```powershell
 # Ensure PyInstaller is installed (`pip install -e "backend[dev,packaging]"`)
 .\scripts\build-release.ps1
-# Outputs -> desktop-hud/release/GhostOS-2.0.0-win-x64.exe, GhostOS-2.0.0-Setup-x64.exe, SHA256SUMS.txt
+# Outputs -> desktop-hud/release/GhostOS-2.5.0-win-x64.exe, GhostOS-2.5.0-Setup-x64.exe, SHA256SUMS.txt
 ```
 
 ### Global Hotkeys

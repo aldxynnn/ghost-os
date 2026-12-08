@@ -131,7 +131,7 @@ export const FirstRunSetup: React.FC<FirstRunSetupProps> = ({
                   GhostOS
                 </span>
                 <span className="rounded px-1.5 py-[1px] text-[9.5px] font-mono text-cyanice-text bg-cyanice-soft border border-cyanice/35">
-                  v2.0.0
+                  v2.5.0
                 </span>
               </div>
               <p className="text-[10.5px] text-ink-muted truncate">
