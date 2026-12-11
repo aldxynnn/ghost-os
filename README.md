@@ -1,32 +1,26 @@
 # GhostOS
 
-An experimental Windows desktop agent using UI Automation and a local LLM.
+Experimental local-first Windows desktop automation agent using the Windows UI Automation (UIA) API, a FastAPI backend, and an Electron HUD.
 
-> **Experimental project.** An exploration of AI agents that operate Windows apps through the Windows UI Automation (UIA) API and a local LLM (Ollama) or BYOK API. Built to learn; not a production app.
+> **Experimental project.** Built to explore Windows accessibility-tree automation, local LLM planning via Ollama, and human-in-the-loop safety gates for desktop agents. Not a production app.
 
 [![CI](https://github.com/aldxynnn/ghost-os/actions/workflows/ci.yml/badge.svg)](https://github.com/aldxynnn/ghost-os/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38BDF8)](LICENSE)
 ![Python](https://img.shields.io/badge/Python-3.11%2B-38BDF8)
 ![Electron](https://img.shields.io/badge/Electron-React%20%2B%20TS-38BDF8)
 
-**Links:** [Windows `.exe` Releases](https://github.com/aldxynnn/ghost-os/releases) · [Changelog](CHANGELOG.md)
+**Windows `.exe` Releases:** [GitHub Releases](https://github.com/aldxynnn/ghost-os/releases) · **Changelog:** [CHANGELOG.md](CHANGELOG.md)
 
 ---
 
-**What:** A local-only Windows desktop assistant (Python FastAPI backend + Electron HUD) that reads the active Windows UI Automation tree, plans actions with an LLM (or replays saved steps), and pauses for user confirmation before sensitive actions.
+## Overview & Core Design
 
-**Why I built it:** To explore how desktop UI automation works on Windows using accessibility trees instead of sending full screenshots on every click, and to test running agents with local models via Ollama.
+Rather than streaming full-screen screenshots to cloud models on every click, GhostOS reads the live **Windows UI Automation (UIA)** tree, compresses it into structured JSON, and pairs deterministic local skill replay with local Ollama or BYOK cloud planning:
 
-**Core idea**
-- **Read screen → Plan → Act:** Serializes the Windows UIA tree into compact JSON, plans the next click/type/hotkey action via Ollama (`127.0.0.1:11434`) or a cloud API, and verifies the result.
-- **Reuse recorded steps without LLM calls:** Records UIA selectors into local JSON skills (`%APPDATA%\GhostOS\skills\`) so repeated tasks run deterministically without calling an LLM.
-- **Safety confirmation before risky actions:** Binds strictly to `127.0.0.1`, never uses `shell=True`, and pauses (`SAFETY_PAUSE`) before destructive clicks, financial actions, passwords, or dangerous terminal commands — plus a global `Esc` stop hotkey.
-
-**What I learned**
-- Windows DPI scaling (100% / 125% / 150%) and IPv6 `localhost` (`::1`) quirks with local Ollama both cause subtle bugs that only show up on real Windows setups.
-- Packaging a Python FastAPI sidecar inside an Electron `.exe` requires clean process-lifecycle handling (shutdown token + parent-PID watchdog) so background processes don't leak.
-
-**How I built this:** AI-assisted development; I designed the local-first architecture, safety checks, and Windows packaging, and tested on Windows 11.
+- **Local-only runtime & IPv4 Ollama diagnostics:** FastAPI binds strictly to loopback (`127.0.0.1`), probes local Ollama on explicit IPv4 (`127.0.0.1:11434/v1` to avoid Windows IPv6 `::1` localhost failures), and provides connection diagnostics for offline daemons or unpulled models.
+- **Semantic skill recording & replay:** Saves recurring UIA workflows (`automation_id` → `role+name` → `name` → coordinate fallback) as local JSON in `%APPDATA%\GhostOS\skills\` so repeated tasks run without calling an LLM, with automatic password-field redaction.
+- **Human-in-the-loop `SafetyGuard`:** Pauses (`SAFETY_PAUSE`) with single-use approval tokens before destructive actions, financial operations, external sends, password fields, or dangerous terminal commands — never invokes `shell=True`, validates cursor coordinates against virtual desktop bounds, and supports a global `Esc` stop hotkey.
+- **Packaged Electron + Python sidecar lifecycle:** Bundles the FastAPI backend via PyInstaller alongside the Electron HUD (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`), using a per-session shutdown token and Win32 parent-PID watchdog so background processes exit cleanly.
 
 ---
 
@@ -34,34 +28,48 @@ An experimental Windows desktop agent using UI Automation and a local LLM.
 
 ```mermaid
 flowchart LR
-    HUD["Electron Desktop HUD\n(Command Bar + Click-Through Overlay)"] <-->|"127.0.0.1 WS/REST"| API["FastAPI Local Backend (Python)"]
-    API --> OBS["Windows UIA Observer"]
-    OBS --> PLAN["Skill Replay / Ollama / Cloud LLM"]
+    HUD["Electron Desktop HUD\n(Command Bar + Click-Through Overlay)"] <-->|"127.0.0.1 WS / REST"| API["FastAPI Local Backend (Python)"]
+    API --> OBS["Windows UIA Observer + Compact Serializer"]
+    OBS --> PLAN["Skill Replay / Local Recovery / Ollama or Cloud LLM"]
     PLAN --> SAFE["SafetyGuard (Manual Approval Gate)"]
     SAFE --> EXEC["Bounds-Checked Input Executor"]
-    EXEC --> OBS
+    EXEC --> VER["ActionVerifier (Screen Diff)"] --> OBS
 ```
 
 ---
 
-## Tech Stack
+## Repository Structure
 
-- **Backend:** Python 3.11+, FastAPI, Pydantic v2, Windows UI Automation, `mss` / Pillow, PyInstaller
-- **Desktop UI:** Electron, React, TypeScript, Vite, Tailwind CSS, `electron-builder`
-- **Testing & CI:** Pytest, Ruff, TypeScript checks, GitHub Actions
+```text
+ghost-os/
+├── .github/workflows/ci.yml      # Ruff + Pytest (Ubuntu & Windows) + Electron typecheck & build
+├── scripts/
+│   ├── setup.ps1                 # Windows environment bootstrapper
+│   ├── dev.ps1                   # Concurrent launcher (FastAPI backend + Electron HUD)
+│   └── build-release.ps1         # PyInstaller + electron-builder Windows packaging
+├── backend/                      # Python 3.11+ local runtime
+│   ├── packaging/                # PyInstaller spec & sidecar entry
+│   ├── src/ghost_os/             # api/, observer/, planner/, recovery/, safety/, executor/,
+│   │                             # skills/, orchestrator/, bridge/, mesh/, history.py
+│   └── tests/                    # Pytest unit & integration tests
+├── desktop-hud/                  # Electron + React + TypeScript + Vite + Tailwind CSS
+│   ├── electron/                 # main.ts (IPC, DPI scaling, hotkeys), preload.ts, sidecar.ts
+│   └── src/                      # HudApp, OverlayApp, CommandBar, SafetyGate, drawers & themes
+└── docs/screenshots/             # Desktop UI screenshots
+```
 
 ---
 
-## Getting Started (Windows 10 / 11)
+## Getting Started & Testing (Windows 10 / 11)
 
-Prerequisites: Python 3.11+, Node.js 20+.
+Prerequisites: **Python 3.11+**, **Node.js 20+**.
 
 ```powershell
 git clone https://github.com/aldxynnn/ghost-os.git
 cd ghost-os
 .\scripts\setup.ps1
 
-# Run offline demo mode (no API key needed)
+# Launch offline mock demo (no API key required)
 .\scripts\dev.ps1 -Provider mock
 
 # Or run with local Ollama
@@ -69,30 +77,29 @@ ollama pull qwen3:8b
 .\scripts\dev.ps1 -Provider ollama
 ```
 
-Pre-built Windows `.exe` binaries are also attached under [GitHub Releases](https://github.com/aldxynnn/ghost-os/releases).
-
----
-
-## Testing
+Pre-built portable `.exe` and NSIS installer binaries are attached under [GitHub Releases](https://github.com/aldxynnn/ghost-os/releases).
 
 ```powershell
+# Backend lint & unit tests
 backend\.venv\Scripts\python -m ruff check backend\src backend\tests
 backend\.venv\Scripts\python -m pytest backend\tests -v
+
+# Desktop HUD typecheck & build
 npm --prefix desktop-hud run typecheck
 npm --prefix desktop-hud run build
 ```
 
 ---
 
-## Extras / Experimental Features
+## Additional Experiments
 
-Additional experiments included in this repo beyond the core UIA agent loop:
+Exploratory features built alongside the core Windows UIA loop:
 
-- **Click-through visual overlay:** Highlights target controls and draws cursor paths during `AUTO_ACT` or click-free `COPILOT_AR` guidance mode.
-- **Session replay drawer:** Saves step timelines to `%APPDATA%\GhostOS\history\` so past runs can be scrubbed or saved as skills.
-- **Voice input & mid-flight replan (`Alt+V`):** Web Speech API dictation and mid-run steering with text fallback.
-- **Multiple HUD themes:** Three switchable themes synced between the command bar and overlay window.
-- **Cross-device bridge (`GhostOS ↔ DroidPilot`):** Optional loopback WebSocket bridge over `adb forward` to hand off tasks to the companion Android experiment ([DroidPilot](https://github.com/aldxynnn/DroidPilot)) with remote safety confirmation mirroring.
+- **Click-through visual overlay:** Draws target bounding boxes and cursor trajectories during `AUTO_ACT` or click-free `COPILOT_AR` guidance mode.
+- **Session replay drawer:** Saves step timelines to `%APPDATA%\GhostOS\history\` for scrubbing or saving as reusable skills.
+- **Voice input & mid-flight replan (`Alt+V`):** Web Speech API command dictation and mid-run redirection with text fallback.
+- **Synced HUD themes:** Three selectable light/dark themes synced across the command bar and overlay window (verified at 100%, 125%, and 150% DPI scaling).
+- **Cross-device bridge (`GhostOS ↔ DroidPilot`):** Optional loopback WebSocket bridge over `adb forward` to hand off tasks to the companion Android experiment ([DroidPilot](https://github.com/aldxynnn/DroidPilot)) with remote safety confirmation mirroring and dual-device `Esc` stop.
 
 <details>
 <summary>Screenshots</summary>
@@ -101,8 +108,6 @@ Additional experiments included in this repo beyond the core UIA agent loop:
 ![Safety Gate](docs/screenshots/dynamic-pill-safety-gate.png)
 
 </details>
-
----
 
 ## License
 
